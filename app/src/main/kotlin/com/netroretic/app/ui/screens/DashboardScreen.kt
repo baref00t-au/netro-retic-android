@@ -72,6 +72,7 @@ import com.netroretic.app.ui.theme.StopRed
 import com.netroretic.app.ui.theme.WateringBlue
 import com.netroretic.app.ui.theme.WateringBlueDeep
 import com.netroretic.app.ui.util.NetroTimeUtils
+import com.netroretic.app.ui.util.ZoneIconMapper
 
 @Composable
 fun DashboardScreen(
@@ -869,12 +870,21 @@ private fun ZonesQuickGrid(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Z${zone.ith}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isWatering) WateringBlueDeep else MaterialTheme.colorScheme.primary
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = ZoneIconMapper.iconFor(uiState.zoneIcon(zone.ith)),
+                                        contentDescription = null,
+                                        tint = if (isWatering) WateringBlueDeep else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Z${zone.ith}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isWatering) WateringBlueDeep else MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 if (isWatering) {
                                     Text(
                                         text = "RUNNING",

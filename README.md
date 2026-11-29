@@ -4,22 +4,26 @@ A clean, fast native Android app (Kotlin + Jetpack Compose + Material 3) for man
 
 ## Features
 
-- **Home Dashboard**
+- **Home Dashboard & Android Widget**
   - Live controller status card (`ONLINE`, `WATERING`, `STANDBY`, `OFFLINE`), firmware info, last-active timestamp, and daily API token budget (`token_remaining / token_limit`).
-  - **Live Active Watering Card** with a 1-second local countdown timer, progress bar, source badge (`MANUAL`, `FIX`, `SMART`), and a prominent **Stop All Watering** button.
-  - One-tap **Standby / Resume** toggle, **Rain Delay** (skip 1–14 days), and **Report Local Weather** dialog.
+  - **Instant Startup Cache** — renders your last snapshot immediately on launch while refreshing in the background.
+  - **Live Active Watering Card & Notification** with a 1-second local countdown timer, progress bar, source badge (`MANUAL`, `FIX`, `SMART`), a prominent **Stop All Watering** button, and an ongoing Android notification with a quick **Stop** button right in the shade.
+  - **Home-Screen Widget** (`4×2` resizable) displaying live Sprite status, next scheduled run, **Refresh**, and **Stop All**.
+  - One-tap **Standby / Resume** toggle, **Rain Delay** (skip 1–14 days), and **1-Tap Local Weather Sync** powered by Open-Meteo (zero API key required, with suburb/city search).
   - **Quick Presets** strip with safety confirmation before starting multi-zone runs, plus **Next Scheduled Run** and a 6-zone overview grid.
 - **Zones**
-  - Quick `5m` and `10m` manual runs per zone, or a custom duration (`1–60m`) + start delay sheet.
+  - Quick `5m` and `10m` manual runs per zone (with optional pocket-tap confirmation & haptic feedback), or a custom duration (`1–60m`) + start delay sheet.
   - **Multi-Zone Run & Preset Builder** to run multiple zones sequentially or save reusable quick presets.
-  - **Custom Local Zone Names** — give hardware zones friendly labels (*Front Lawn*, *Backyard*, *Veggie Patch*) stored locally via DataStore.
-- **Schedule**
-  - Date-grouped **Upcoming** and **History** views with zone filter chips and quick Rain Delay access.
-- **Moisture & Weather**
-  - Per-zone soil moisture status (`Dry`, `Moderate`, `Healthy`), 7-day history bar charts, manual moisture override (`0–100%`), and local rainfall/weather reporting.
-- **Settings & Demo Mode**
-  - Switch seamlessly between **Netro Public API v2 (API Key)** and **v1 (Serial Number)** with a live **Test Connection** check.
-  - Built-in **Demo Mode** simulating a 6-zone Sprite so you can test every button without opening real valves.
+  - **Custom Local Zone Names & Icons** — assign friendly labels and icons (*Lawn*, *Garden Bed*, *Veggies*, *Trees*, *Verge*, *Pots*, *Drip*) stored locally via DataStore.
+- **Schedule & Watering Analytics**
+  - **7-day / 14-day Watering Runtime Analytics** card showing total minutes watered, Auto vs. Manual breakdown, and per-zone horizontal proportion bars.
+  - Date-grouped **Upcoming** and **History** views with zone filter chips, Standby explanation with 1-tap Resume, and quick Rain Delay access.
+- **Moisture, Weather & Whisperer Sensors**
+  - Live **Netro Whisperer** soil sensor cards (`sensor_data.json`: moisture %, temperature °C, sunlight klux, battery %).
+  - Per-zone soil moisture status (`Dry`, `Moderate`, `Healthy`), 7-day history bar charts, manual moisture override (`0–100%`), and Open-Meteo local rainfall/weather sync.
+- **Multi-Controller, Theme & Auto-Updates**
+  - Switch between **multiple Netro controllers** from the top bar, and toggle between **API v2 (API Key)** and **API v1 (Serial Number)** with a live **Test** check.
+  - **Light / Dark / System** theme picker, pocket-tap protection toggle, notifications toggle, and offline **Demo Mode**.
   - **Automatic GitHub Updates** — checks GitHub Releases on app launch (and manually in Settings), downloads the new APK with a progress bar, and launches Android's installer in-app.
 
 ## Prerequisites
@@ -101,7 +105,7 @@ When a release tag (e.g., `v1.2.0`) is newer than the installed `versionName` an
 2. Push a matching tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`) — the included [release workflow](.github/workflows/release.yml) runs unit tests, builds the APK, and creates the GitHub Release automatically.
 
 > **Important (consistent APK signing for in-place updates):** Android only allows an APK to upgrade an existing install in-place if both APKs are signed with the **same keystore**.
-> - **Option A (GitHub Actions — recommended):** Generate a release keystore once (`keytool -genkey -v -keystore release.keystore -alias netroretic -keyalg RSA -keysize 2048 -validity 10000`), base64-encode it, and add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` under **GitHub Repo → Settings → Secrets and variables → Actions**. Also add `signing.*` to your local gitignored `local.properties` if you build release APKs locally.
+> - **Option A (One-time setup script — recommended):** Run `powershell -ExecutionPolicy Bypass -File ".\scripts\setup-release-signing.ps1"` to generate a gitignored `release.keystore`, save `signing.*` into `local.properties`, and upload the 4 secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) to GitHub Actions automatically.
 > - **Option B (Local release script):** Run `.\scripts\publish-release.ps1 -Version 1.2.0` to build with your consistent local keystore and publish via `gh release create`.
 
 ## API Coverage & Limitations

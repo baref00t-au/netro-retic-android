@@ -1,8 +1,13 @@
 package com.netroretic.app.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Dashboard
@@ -28,6 +34,8 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,14 +73,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netroretic.app.R
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
+import com.netroretic.app.notification.WateringNotificationManager
 import com.netroretic.app.ui.screens.AppUpdateDialog
 import com.netroretic.app.ui.screens.ConfirmPresetDialog
+import com.netroretic.app.ui.screens.ConfirmQuickRunDialog
+import com.netroretic.app.ui.screens.CustomizeZoneDialog
 import com.netroretic.app.ui.screens.DashboardScreen
 import com.netroretic.app.ui.screens.MoistureAdjustDialog
 import com.netroretic.app.ui.screens.MoistureScreen
 import com.netroretic.app.ui.screens.MultiZonePresetSheet
 import com.netroretic.app.ui.screens.RainDelayBottomSheet
-import com.netroretic.app.ui.screens.RenameZoneDialog
 import com.netroretic.app.ui.screens.RunZoneBottomSheet
 import com.netroretic.app.ui.screens.SchedulesScreen
 import com.netroretic.app.ui.screens.SettingsBottomSheet
@@ -90,17 +102,33 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (uiState.settings.notificationsEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WateringNotificationManager.hasNotificationPermission(context)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showControllerMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showRainDelay by remember { mutableStateOf(false) }
     var showWeatherReport by remember { mutableStateOf(false) }
     var showMultiZoneSheet by remember { mutableStateOf(false) }
     var activeRunZone by remember { mutableStateOf<NetroZone?>(null) }
-    var renameZoneTarget by remember { mutableStateOf<NetroZone?>(null) }
+    var customizeZoneTarget by remember { mutableStateOf<NetroZone?>(null) }
     var adjustMoistureTarget by remember { mutableStateOf<Pair<NetroZone, Int>?>(null) }
     var confirmPresetTarget by remember { mutableStateOf<QuickPreset?>(null) }
+    var confirmQuickRunTarget by remember { mutableStateOf<Pair<NetroZone, Int>?>(null) }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage
@@ -133,10 +161,49 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                             )
                         }
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Netro Retic",
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (uiState.settings.controllers.size > 1) {
+                            Box {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showControllerMenu = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.settings.activeController.label,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Switch controller")
+                                }
+                                DropdownMenu(
+                                    expanded = showControllerMenu,
+                                    onDismissRequest = { showControllerMenu = false }
+                                ) {
+                                    uiState.settings.controllers.forEach { ctrl ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = ctrl.label,
+                                                    fontWeight = if (ctrl.id == uiState.settings.activeControllerId) {
+                                                        FontWeight.Bold
+                                                    } else FontWeight.Normal
+                                                )
+                                            },
+                                            onClick = {
+                                                showControllerMenu = false
+                                                viewModel.selectController(ctrl.id)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Netro Retic",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -206,10 +273,19 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                         when (currentTab) {
                             AppTab.HOME -> DashboardScreen(
                                 uiState = uiState,
-                                onStopWatering = { viewModel.stopWatering() },
-                                onToggleStandby = { enable -> viewModel.setControllerEnabled(enable) },
+                                onStopWatering = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.stopWatering()
+                                },
+                                onToggleStandby = { enable ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.setControllerEnabled(enable)
+                                },
                                 onOpenRainDelay = { showRainDelay = true },
-                                onOpenWeatherReport = { showWeatherReport = true },
+                                onOpenWeatherReport = {
+                                    viewModel.clearWeatherUiError()
+                                    showWeatherReport = true
+                                },
                                 onSelectPreset = { preset -> confirmPresetTarget = preset },
                                 onQuickRunZone = { zone -> activeRunZone = zone },
                                 onNavigateToZones = { currentTab = AppTab.ZONES },
@@ -228,23 +304,38 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                             AppTab.ZONES -> ZonesScreen(
                                 uiState = uiState,
                                 onQuickRun = { zone, minutes ->
-                                    viewModel.startWatering(listOf(zone.ith), minutes)
+                                    if (uiState.settings.confirmQuickRun) {
+                                        confirmQuickRunTarget = zone to minutes
+                                    } else {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        ensureNotificationPermissionIfNeeded()
+                                        viewModel.startWatering(listOf(zone.ith), minutes)
+                                    }
                                 },
                                 onOpenCustomRun = { zone -> activeRunZone = zone },
                                 onOpenMultiZoneSheet = { showMultiZoneSheet = true },
-                                onRenameZone = { zone -> renameZoneTarget = zone },
-                                onStopWatering = { viewModel.stopWatering() }
+                                onRenameZone = { zone -> customizeZoneTarget = zone },
+                                onStopWatering = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.stopWatering()
+                                }
                             )
                             AppTab.SCHEDULE -> SchedulesScreen(
                                 uiState = uiState,
                                 onOpenRainDelay = { showRainDelay = true },
-                                onResumeController = { viewModel.setControllerEnabled(true) },
+                                onResumeController = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.setControllerEnabled(true)
+                                },
                                 onRetry = { viewModel.refresh(isInitial = false) }
                             )
                             AppTab.MOISTURE -> MoistureScreen(
                                 uiState = uiState,
                                 onAdjustMoisture = { zone, curr -> adjustMoistureTarget = zone to curr },
-                                onOpenWeatherReport = { showWeatherReport = true }
+                                onOpenWeatherReport = {
+                                    viewModel.clearWeatherUiError()
+                                    showWeatherReport = true
+                                }
                             )
                         }
                     }
@@ -267,7 +358,22 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             displayName = uiState.zoneDisplayName(zone.ith),
             onDismiss = { activeRunZone = null },
             onStart = { minutes, delay ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermissionIfNeeded()
                 viewModel.startWatering(listOf(zone.ith), minutes, delay)
+            }
+        )
+    }
+
+    confirmQuickRunTarget?.let { (zone, minutes) ->
+        ConfirmQuickRunDialog(
+            zoneName = uiState.zoneDisplayName(zone.ith),
+            minutes = minutes,
+            onDismiss = { confirmQuickRunTarget = null },
+            onConfirm = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermissionIfNeeded()
+                viewModel.startWatering(listOf(zone.ith), minutes)
             }
         )
     }
@@ -277,7 +383,11 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             zones = uiState.device?.zones.orEmpty(),
             zoneNameResolver = { uiState.zoneDisplayName(it) },
             onDismiss = { showMultiZoneSheet = false },
-            onRunNow = { zoneIds, mins -> viewModel.startWatering(zoneIds, mins) },
+            onRunNow = { zoneIds, mins ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermissionIfNeeded()
+                viewModel.startWatering(zoneIds, mins)
+            },
             onSavePreset = { name, zoneIds, mins -> viewModel.savePreset(name, zoneIds, mins) }
         )
     }
@@ -291,6 +401,11 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
 
     if (showWeatherReport) {
         WeatherReportDialog(
+            currentLocation = uiState.settings.weatherLocation,
+            weatherUi = uiState.weatherUi,
+            onFetchLocalWeather = { viewModel.fetchLocalWeather() },
+            onSearchLocation = { query -> viewModel.searchWeatherLocations(query) },
+            onSelectLocation = { loc -> viewModel.selectWeatherLocation(loc) },
             onDismiss = { showWeatherReport = false },
             onSubmit = { cond, rain, tMax, tMin ->
                 viewModel.reportWeather(cond, rain, tMax, tMin)
@@ -298,12 +413,13 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
         )
     }
 
-    renameZoneTarget?.let { zone ->
-        RenameZoneDialog(
+    customizeZoneTarget?.let { zone ->
+        CustomizeZoneDialog(
             zoneIth = zone.ith,
             currentName = uiState.settings.customZoneNames[zone.ith].orEmpty(),
-            onDismiss = { renameZoneTarget = null },
-            onSave = { newName -> viewModel.saveCustomZoneName(zone.ith, newName) }
+            currentIcon = uiState.zoneIcon(zone.ith),
+            onDismiss = { customizeZoneTarget = null },
+            onSave = { newName, newIcon -> viewModel.saveZoneCustomization(zone.ith, newName, newIcon) }
         )
     }
 
@@ -321,7 +437,11 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             preset = preset,
             zoneNameResolver = { uiState.zoneDisplayName(it) },
             onDismiss = { confirmPresetTarget = null },
-            onConfirm = { viewModel.runPreset(preset) }
+            onConfirm = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermissionIfNeeded()
+                viewModel.runPreset(preset)
+            }
         )
     }
 
@@ -329,8 +449,25 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
         SettingsBottomSheet(
             uiState = uiState,
             onDismiss = { showSettings = false },
-            onSaveCredentials = { key, ver, demo -> viewModel.saveCredentials(key, ver, demo) },
+            onSaveActiveCredentials = { label, key, ver, demo ->
+                viewModel.saveActiveCredentials(label, key, ver, demo)
+            },
+            onAddController = { label, key, ver -> viewModel.addController(label, key, ver) },
+            onSelectController = { id -> viewModel.selectController(id) },
+            onDeleteController = { id -> viewModel.deleteController(id) },
+            onAddWhisperer = { label, key, ver -> viewModel.addWhisperer(label, key, ver) },
+            onDeleteWhisperer = { id -> viewModel.deleteWhisperer(id) },
             onTestConnection = { key, ver -> viewModel.testConnection(key, ver) },
+            onThemeChange = { mode -> viewModel.setThemeMode(mode) },
+            onConfirmQuickRunChange = { enabled -> viewModel.setConfirmQuickRun(enabled) },
+            onNotificationsChange = { enabled ->
+                viewModel.setNotificationsEnabled(enabled)
+                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !WateringNotificationManager.hasNotificationPermission(context)
+                ) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
             onDeletePreset = { id -> viewModel.deletePreset(id) },
             onResetZoneNames = { viewModel.clearCustomZoneNames() },
             onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },

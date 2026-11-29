@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Netro Retic</string>
+    <string name="widget_name">Netro Retic Control</string>
+    <string name="widget_description">Live Netro Sprite status, next scheduled run, and quick Stop All control.</string>
 </resources>

@@ -16,11 +16,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -48,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,14 +68,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.netroretic.app.BuildConfig
+import com.netroretic.app.data.model.AppThemeMode
 import com.netroretic.app.data.model.NetroApiVersion
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
 import com.netroretic.app.data.model.WeatherCondition
+import com.netroretic.app.data.model.WeatherLocation
+import com.netroretic.app.data.model.ZoneIconType
 import com.netroretic.app.ui.AppUpdateUiState
+import com.netroretic.app.ui.LocalWeatherUiState
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.OnlineGreen
 import com.netroretic.app.ui.theme.StopRed
+import com.netroretic.app.ui.util.ZoneIconMapper
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -388,6 +398,11 @@ fun MoistureAdjustDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WeatherReportDialog(
+    currentLocation: WeatherLocation,
+    weatherUi: LocalWeatherUiState,
+    onFetchLocalWeather: () -> Unit,
+    onSearchLocation: (String) -> Unit,
+    onSelectLocation: (WeatherLocation) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (condition: WeatherCondition, rainMm: Double?, tempMaxC: Double?, tempMinC: Double?) -> Unit
 ) {
@@ -395,17 +410,125 @@ fun WeatherReportDialog(
     var rainText by remember { mutableStateOf("10") }
     var maxTempText by remember { mutableStateOf("") }
     var minTempText by remember { mutableStateOf("") }
+    var showLocationPicker by remember { mutableStateOf(false) }
+    var locationQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(weatherUi.summary) {
+        val summary = weatherUi.summary ?: return@LaunchedEffect
+        condition = summary.condition
+        rainText = String.format(Locale.US, "%.1f", summary.rainMm)
+        maxTempText = String.format(Locale.US, "%.1f", summary.tempMaxC)
+        minTempText = String.format(Locale.US, "%.1f", summary.tempMinC)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Report Local Weather") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Feed today's actual conditions to Netro's smart algorithm.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = currentLocation.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            TextButton(onClick = { showLocationPicker = !showLocationPicker }) {
+                                Text(if (showLocationPicker) "Done" else "Change")
+                            }
+                        }
+
+                        if (showLocationPicker) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = locationQuery,
+                                    onValueChange = { locationQuery = it },
+                                    placeholder = { Text("Suburb or city...") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onSearchLocation(locationQuery) },
+                                    enabled = locationQuery.trim().length >= 2 && !weatherUi.isSearchingLocations
+                                ) {
+                                    if (weatherUi.isSearchingLocations) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.Search, contentDescription = "Search suburb")
+                                    }
+                                }
+                            }
+                            weatherUi.locationResults.forEach { place ->
+                                TextButton(
+                                    onClick = {
+                                        onSelectLocation(place)
+                                        showLocationPicker = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(place.name, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onFetchLocalWeather,
+                            enabled = !weatherUi.isLoading,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (weatherUi.isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Fetching Open-Meteo...")
+                            } else {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Auto-Fill Today's Weather")
+                            }
+                        }
+
+                        weatherUi.summary?.let { s ->
+                            Text(
+                                text = "Loaded: ${s.description} · ${String.format(Locale.US, "%.1f", s.rainMm)}mm · ${String.format(Locale.US, "%.0f", s.tempMinC)}°–${String.format(Locale.US, "%.0f", s.tempMaxC)}°C",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OnlineGreen
+                            )
+                        }
+
+                        weatherUi.errorMessage?.let { err ->
+                            Text(text = err, style = MaterialTheme.typography.labelSmall, color = StopRed)
+                        }
+                    }
+                }
+
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WeatherCondition.entries.forEach { cond ->
                         FilterChip(
@@ -453,7 +576,76 @@ fun WeatherReportDialog(
                 )
                 onDismiss()
             }) {
-                Text("Report")
+                Text("Send to Netro")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CustomizeZoneDialog(
+    zoneIth: Int,
+    currentName: String,
+    currentIcon: ZoneIconType,
+    onDismiss: () -> Unit,
+    onSave: (String, ZoneIconType) -> Unit
+) {
+    var name by remember { mutableStateOf(currentName) }
+    var selectedIcon by remember { mutableStateOf(currentIcon) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Zone $zoneIth") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Friendly name (saved on phone)") },
+                    placeholder = { Text("e.g., Front Lawn") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Zone icon", style = MaterialTheme.typography.titleSmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ZoneIconType.entries.forEach { iconType ->
+                        FilterChip(
+                            selected = selectedIcon == iconType,
+                            onClick = { selectedIcon = iconType },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = ZoneIconMapper.iconFor(iconType),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(iconType.label) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Leave name blank to revert to Netro's default zone name.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(name, selectedIcon)
+                onDismiss()
+            }) {
+                Text("Save")
             }
         },
         dismissButton = {
@@ -463,40 +655,24 @@ fun WeatherReportDialog(
 }
 
 @Composable
-fun RenameZoneDialog(
-    zoneIth: Int,
-    currentName: String,
+fun ConfirmQuickRunDialog(
+    zoneName: String,
+    minutes: Int,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+    onConfirm: () -> Unit
 ) {
-    var name by remember { mutableStateOf(currentName) }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename Zone $zoneIth") },
+        title = { Text("Start Watering?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Friendly name (saved on this phone)") },
-                    placeholder = { Text("e.g., Front Lawn") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "Leave blank to revert to Netro's default zone name.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text("Run $zoneName for $minutes minutes right now? (You can disable this prompt in Settings → Safety.)")
         },
         confirmButton = {
             Button(onClick = {
-                onSave(name)
+                onConfirm()
                 onDismiss()
             }) {
-                Text("Save")
+                Text("Start ${minutes}m")
             }
         },
         dismissButton = {
@@ -543,22 +719,42 @@ fun ConfirmPresetDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsBottomSheet(
     uiState: NetroUiState,
     onDismiss: () -> Unit,
-    onSaveCredentials: (apiKey: String, version: NetroApiVersion, demoMode: Boolean) -> Unit,
+    onSaveActiveCredentials: (label: String, apiKey: String, version: NetroApiVersion, demoMode: Boolean) -> Unit,
+    onAddController: (label: String, apiKey: String, version: NetroApiVersion) -> Unit,
+    onSelectController: (String) -> Unit,
+    onDeleteController: (String) -> Unit,
+    onAddWhisperer: (label: String, apiKey: String, version: NetroApiVersion) -> Unit,
+    onDeleteWhisperer: (String) -> Unit,
     onTestConnection: (apiKey: String, version: NetroApiVersion) -> Unit,
+    onThemeChange: (AppThemeMode) -> Unit,
+    onConfirmQuickRunChange: (Boolean) -> Unit,
+    onNotificationsChange: (Boolean) -> Unit,
     onDeletePreset: (String) -> Unit,
     onResetZoneNames: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit
 ) {
-    var apiKey by remember(uiState.settings.apiKey) { mutableStateOf(uiState.settings.apiKey) }
-    var apiVersion by remember(uiState.settings.apiVersion) { mutableStateOf(uiState.settings.apiVersion) }
+    val active = uiState.settings.activeController
+    var controllerLabel by remember(active.id, active.label) { mutableStateOf(active.label) }
+    var apiKey by remember(active.id, active.apiKey) { mutableStateOf(active.apiKey) }
+    var apiVersion by remember(active.id, active.apiVersion) { mutableStateOf(active.apiVersion) }
     var demoMode by remember(uiState.settings.demoMode) { mutableStateOf(uiState.settings.demoMode) }
     var showKey by remember { mutableStateOf(false) }
+
+    var showAddController by remember { mutableStateOf(false) }
+    var newCtrlLabel by remember { mutableStateOf("") }
+    var newCtrlKey by remember { mutableStateOf("") }
+    var newCtrlVersion by remember { mutableStateOf(NetroApiVersion.V2) }
+
+    var showAddWhisperer by remember { mutableStateOf(false) }
+    var newSensorLabel by remember { mutableStateOf("") }
+    var newSensorKey by remember { mutableStateOf("") }
+    var newSensorVersion by remember { mutableStateOf(NetroApiVersion.V2) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -572,9 +768,41 @@ fun SettingsBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Controller Settings",
+                text = "Settings",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
+            )
+
+            // --- Multi-Controller Switcher ---
+            if (uiState.settings.controllers.size > 1) {
+                Text("Active Controller", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    uiState.settings.controllers.forEach { ctrl ->
+                        FilterChip(
+                            selected = ctrl.id == active.id,
+                            onClick = { onSelectController(ctrl.id) },
+                            label = { Text(ctrl.label) },
+                            trailingIcon = if (uiState.settings.controllers.size > 1) {
+                                {
+                                    IconButton(
+                                        onClick = { onDeleteController(ctrl.id) },
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove controller", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            } else null
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = controllerLabel,
+                onValueChange = { controllerLabel = it },
+                label = { Text("Controller Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             Text("Netro API Version", style = MaterialTheme.typography.titleSmall)
@@ -626,11 +854,11 @@ fun SettingsBottomSheet(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Test Connection")
+                    Text("Test")
                 }
                 Button(
                     onClick = {
-                        onSaveCredentials(apiKey, apiVersion, demoMode)
+                        onSaveActiveCredentials(controllerLabel, apiKey, apiVersion, demoMode)
                         onDismiss()
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -646,10 +874,7 @@ fun SettingsBottomSheet(
                     color = OnlineGreen.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = OnlineGreen)
                         Spacer(Modifier.width(8.dp))
                         Text(msg, style = MaterialTheme.typography.bodySmall)
@@ -663,10 +888,7 @@ fun SettingsBottomSheet(
                     color = StopRed.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = StopRed)
                         Spacer(Modifier.width(8.dp))
                         Text(err, style = MaterialTheme.typography.bodySmall, color = StopRed)
@@ -674,23 +896,180 @@ fun SettingsBottomSheet(
                 }
             }
 
+            TextButton(onClick = { showAddController = !showAddController }) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (showAddController) "Cancel Adding Controller" else "Add Second Controller")
+            }
+
+            if (showAddController) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newCtrlLabel,
+                            onValueChange = { newCtrlLabel = it },
+                            label = { Text("Controller name (e.g., Backyard Sprite)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newCtrlKey,
+                            onValueChange = { newCtrlKey = it },
+                            label = { Text("API Key or Serial Number") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            NetroApiVersion.entries.forEachIndexed { idx, v ->
+                                SegmentedButton(
+                                    selected = newCtrlVersion == v,
+                                    onClick = { newCtrlVersion = v },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, NetroApiVersion.entries.size)
+                                ) {
+                                    Text(v.name)
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                onAddController(newCtrlLabel, newCtrlKey, newCtrlVersion)
+                                newCtrlLabel = ""
+                                newCtrlKey = ""
+                                showAddController = false
+                            },
+                            enabled = newCtrlKey.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Add Controller")
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider()
 
+            // --- Whisperer Soil Sensors ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Demo Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Simulate a 6-zone Sprite safely without triggering real valves",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text("Whisperer Soil Sensors", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { showAddWhisperer = !showAddWhisperer }) {
+                    Text(if (showAddWhisperer) "Cancel" else "+ Add Sensor")
                 }
-                Switch(checked = demoMode, onCheckedChange = { demoMode = it })
             }
+
+            uiState.settings.whisperers.forEach { sensor ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(sensor.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(sensor.apiVersion.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { onDeleteWhisperer(sensor.id) }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Remove sensor")
+                    }
+                }
+            }
+
+            if (showAddWhisperer) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newSensorLabel,
+                            onValueChange = { newSensorLabel = it },
+                            label = { Text("Sensor name (e.g., Front Lawn Whisperer)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newSensorKey,
+                            onValueChange = { newSensorKey = it },
+                            label = { Text("Whisperer API Key or Serial") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            NetroApiVersion.entries.forEachIndexed { idx, v ->
+                                SegmentedButton(
+                                    selected = newSensorVersion == v,
+                                    onClick = { newSensorVersion = v },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, NetroApiVersion.entries.size)
+                                ) {
+                                    Text(v.name)
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                onAddWhisperer(newSensorLabel, newSensorKey, newSensorVersion)
+                                newSensorLabel = ""
+                                newSensorKey = ""
+                                showAddWhisperer = false
+                            },
+                            enabled = newSensorKey.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save Sensor")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // --- Appearance & Safety ---
+            Text("Appearance & Safety", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                AppThemeMode.entries.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        selected = uiState.settings.themeMode == mode,
+                        onClick = { onThemeChange(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(idx, AppThemeMode.entries.size)
+                    ) {
+                        Text(mode.label)
+                    }
+                }
+            }
+
+            SettingSwitchRow(
+                title = "Confirm quick runs (5m / 10m)",
+                subtitle = "Prevents accidental pocket-taps from turning on sprinklers",
+                checked = uiState.settings.confirmQuickRun,
+                onCheckedChange = onConfirmQuickRunChange
+            )
+
+            SettingSwitchRow(
+                title = "Active watering notifications",
+                subtitle = "Shows live zone with a Quick Stop button in the shade",
+                checked = uiState.settings.notificationsEnabled,
+                onCheckedChange = onNotificationsChange
+            )
+
+            SettingSwitchRow(
+                title = "Demo Mode",
+                subtitle = "Simulate a 6-zone Sprite & Whisperer sensor safely",
+                checked = demoMode,
+                onCheckedChange = { demoMode = it }
+            )
 
             uiState.meta?.let { meta ->
                 HorizontalDivider()
@@ -726,14 +1105,14 @@ fun SettingsBottomSheet(
                 }
             }
 
-            if (uiState.settings.customZoneNames.isNotEmpty()) {
+            if (uiState.settings.customZoneNames.isNotEmpty() || uiState.settings.zoneIcons.isNotEmpty()) {
                 HorizontalDivider()
                 FilledTonalButton(
                     onClick = onResetZoneNames,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Reset All Custom Zone Names")
+                    Text("Reset Custom Zone Names & Icons")
                 }
             }
 
@@ -797,6 +1176,26 @@ fun SettingsBottomSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

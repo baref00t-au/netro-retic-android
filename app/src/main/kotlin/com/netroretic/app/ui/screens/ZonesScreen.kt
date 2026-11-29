@@ -43,13 +43,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.netroretic.app.data.model.NetroZone
+import com.netroretic.app.data.model.ZoneIconType
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.DryOrange
 import com.netroretic.app.ui.theme.OnlineGreen
 import com.netroretic.app.ui.theme.StandbyAmber
 import com.netroretic.app.ui.theme.StopRed
 import com.netroretic.app.ui.theme.WateringBlue
-import com.netroretic.app.ui.theme.WateringBlueDeep
+import com.netroretic.app.ui.util.ZoneIconMapper
 
 @Composable
 fun ZonesScreen(
@@ -108,6 +109,7 @@ fun ZonesScreen(
             ZoneControlCard(
                 zone = zone,
                 displayName = uiState.zoneDisplayName(zone.ith),
+                iconType = uiState.zoneIcon(zone.ith),
                 isWatering = isWatering,
                 moisture = moisture,
                 isBusy = uiState.isActionInProgress,
@@ -126,6 +128,7 @@ fun ZonesScreen(
 private fun ZoneControlCard(
     zone: NetroZone,
     displayName: String,
+    iconType: ZoneIconType,
     isWatering: Boolean,
     moisture: Int?,
     isBusy: Boolean,
@@ -176,11 +179,11 @@ private fun ZoneControlCard(
                             tint = Color.White
                         )
                     } else {
-                        Text(
-                            text = "${zone.ith}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        Icon(
+                            imageVector = ZoneIconMapper.iconFor(iconType),
+                            contentDescription = iconType.label,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }

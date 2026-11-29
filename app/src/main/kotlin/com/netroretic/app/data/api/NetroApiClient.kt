@@ -7,6 +7,7 @@ import com.netroretic.app.data.model.NetroApiVersion
 import com.netroretic.app.data.model.NetroException
 import com.netroretic.app.data.model.NetroResponse
 import com.netroretic.app.data.model.SchedulesData
+import com.netroretic.app.data.model.SensorDataPayload
 import com.netroretic.app.data.model.WeatherCondition
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -40,6 +41,13 @@ interface NetroApi {
         startDate: String? = null,
         endDate: String? = null
     ): NetroResponse<MoisturesData>
+
+    suspend fun getSensorData(
+        key: String,
+        version: NetroApiVersion,
+        startDate: String? = null,
+        endDate: String? = null
+    ): NetroResponse<SensorDataPayload>
 
     suspend fun startWatering(
         key: String,
@@ -137,6 +145,25 @@ class NetroApiClient(
             version = version,
             queryParams = params,
             deserializer = NetroResponse.serializer(MoisturesData.serializer())
+        )
+    }
+
+    override suspend fun getSensorData(
+        key: String,
+        version: NetroApiVersion,
+        startDate: String?,
+        endDate: String?
+    ): NetroResponse<SensorDataPayload> {
+        val params = buildMap {
+            put("key", key)
+            if (!startDate.isNullOrBlank()) put("start_date", startDate)
+            if (!endDate.isNullOrBlank()) put("end_date", endDate)
+        }
+        return get(
+            endpoint = "sensor_data.json",
+            version = version,
+            queryParams = params,
+            deserializer = NetroResponse.serializer(SensorDataPayload.serializer())
         )
     }
 

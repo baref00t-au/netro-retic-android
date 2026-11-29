@@ -9,9 +9,12 @@ import com.netroretic.app.data.model.NetroDevice
 import com.netroretic.app.data.model.NetroException
 import com.netroretic.app.data.model.NetroMeta
 import com.netroretic.app.data.model.WeatherCondition
+import com.netroretic.app.data.model.WhispererProfile
+import com.netroretic.app.data.model.WhispererSnapshot
 import com.netroretic.app.data.prefs.UserSettings
 import java.time.LocalDate
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 class NetroRepository(
@@ -48,12 +51,46 @@ class NetroRepository(
             runCatching { api.getMoistures(key, version, moistureStart, moistureEnd) }
         }
 
+        val whispererTargets = if (settings.demoMode && settings.whisperers.isEmpty()) {
+            listOf(WhispererProfile("demo_whisperer", "Front Lawn Sensor (Demo)", "DEMO", NetroApiVersion.V2))
+        } else {
+            settings.whisperers
+        }
+
+        val whispererDeferreds = whispererTargets.map { sensor ->
+            async {
+                runCatching {
+                    val res = api.getSensorData(
+                        key = if (settings.demoMode) "DEMO" else sensor.apiKey,
+                        version = sensor.apiVersion,
+                        startDate = today.minusDays(2).toString(),
+                        endDate = today.toString()
+                    )
+                    val latest = res.data?.sensorData
+                        ?.sortedWith(compareByDescending<com.netroretic.app.data.model.WhispererReading> { it.localDate }.thenByDescending { it.localTime })
+                        ?.firstOrNull()
+                    WhispererSnapshot(
+                        profileId = sensor.id,
+                        label = sensor.label,
+                        latest = latest
+                    )
+                }.getOrElse { err ->
+                    WhispererSnapshot(
+                        profileId = sensor.id,
+                        label = sensor.label,
+                        error = err.message ?: "Unable to read sensor"
+                    )
+                }
+            }
+        }
+
         val infoRes = infoDeferred.await()
         val device = infoRes.data?.device
             ?: throw NetroException("Netro API returned no device details.")
 
         val schedulesResult = schedulesDeferred.await()
         val moisturesResult = moisturesDeferred.await()
+        val whispererSnapshots = whispererDeferreds.awaitAll()
 
         val schedulesRes = schedulesResult.getOrNull()
         val moisturesRes = moisturesResult.getOrNull()
@@ -66,6 +103,7 @@ class NetroRepository(
             schedules = schedulesRes?.data?.schedules.orEmpty(),
             moistures = moisturesRes?.data?.moistures.orEmpty(),
             meta = latestMeta,
+            whisperers = whispererSnapshots,
             schedulesError = schedulesResult.exceptionOrNull()?.message,
             moisturesError = moisturesResult.exceptionOrNull()?.message
         )

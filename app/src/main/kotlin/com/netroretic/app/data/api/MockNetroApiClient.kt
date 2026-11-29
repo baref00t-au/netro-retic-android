@@ -11,7 +11,9 @@ import com.netroretic.app.data.model.NetroResponse
 import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.SchedulesData
+import com.netroretic.app.data.model.SensorDataPayload
 import com.netroretic.app.data.model.WeatherCondition
+import com.netroretic.app.data.model.WhispererReading
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -183,6 +185,36 @@ class MockNetroApiClient : NetroApi {
             status = "OK",
             meta = nextMeta(),
             data = MoisturesData(moistures = items)
+        )
+    }
+
+    override suspend fun getSensorData(
+        key: String,
+        version: NetroApiVersion,
+        startDate: String?,
+        endDate: String?
+    ): NetroResponse<SensorDataPayload> {
+        delay(120)
+        val nowLocal = LocalDateTime.now()
+        val nowUtc = LocalDateTime.now(ZoneOffset.UTC)
+        return NetroResponse(
+            status = "OK",
+            meta = nextMeta(),
+            data = SensorDataPayload(
+                sensorData = listOf(
+                    WhispererReading(
+                        id = "demo_sensor_1",
+                        time = nowUtc.format(isoDateTime),
+                        localDate = nowLocal.toLocalDate().toString(),
+                        localTime = nowLocal.format(timeFmt),
+                        moisture = 58,
+                        sunlight = 44.2,
+                        celsius = 23.5,
+                        fahrenheit = 74.3,
+                        batteryLevel = 92
+                    )
+                )
+            )
         )
     }
 

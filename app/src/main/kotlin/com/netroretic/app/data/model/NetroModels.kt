@@ -11,6 +11,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.jsonPrimitive
 
+@Serializable
 enum class NetroApiVersion(val label: String, val pathSegment: String) {
     V1("API v1 (Serial Number)", "v1"),
     V2("API v2 (API Key)", "v2");
@@ -21,6 +22,35 @@ enum class NetroApiVersion(val label: String, val pathSegment: String) {
     companion object {
         fun fromName(name: String?): NetroApiVersion =
             entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: V1
+    }
+}
+
+@Serializable
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromName(name: String?): AppThemeMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+@Serializable
+enum class ZoneIconType(val label: String) {
+    SPRINKLER("Sprinkler"),
+    LAWN("Lawn"),
+    GARDEN("Garden Bed"),
+    VEGGIES("Veggies"),
+    TREES("Trees"),
+    VERGE("Verge"),
+    POTS("Pots"),
+    DRIP("Drip Line");
+
+    companion object {
+        fun fromName(name: String?): ZoneIconType =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SPRINKLER
     }
 }
 
@@ -137,6 +167,33 @@ data class NetroMoisture(
 )
 
 @Serializable
+data class SensorDataPayload(
+    @SerialName("sensor_data") val sensorData: List<WhispererReading> = emptyList()
+)
+
+@Serializable
+data class WhispererReading(
+    @Serializable(with = FlexibleIdSerializer::class)
+    val id: String = "",
+    val time: String = "",
+    @SerialName("local_date") val localDate: String = "",
+    @SerialName("local_time") val localTime: String = "",
+    val moisture: Int = 0,
+    val sunlight: Double = 0.0,
+    val celsius: Double = 0.0,
+    val fahrenheit: Double = 0.0,
+    @SerialName("battery_level") val batteryLevel: Int? = null
+)
+
+@Serializable
+data class WhispererSnapshot(
+    val profileId: String,
+    val label: String,
+    val latest: WhispererReading? = null,
+    val error: String? = null
+)
+
+@Serializable
 data class EmptyData(
     val ok: Boolean = true
 )
@@ -147,6 +204,29 @@ data class QuickPreset(
     val name: String,
     val zoneIds: List<Int>,
     val durationMinutes: Int
+)
+
+@Serializable
+data class ControllerProfile(
+    val id: String,
+    val label: String,
+    val apiKey: String,
+    val apiVersion: NetroApiVersion = NetroApiVersion.V2
+)
+
+@Serializable
+data class WhispererProfile(
+    val id: String,
+    val label: String,
+    val apiKey: String,
+    val apiVersion: NetroApiVersion = NetroApiVersion.V2
+)
+
+@Serializable
+data class WeatherLocation(
+    val name: String = "Perth, WA",
+    val latitude: Double = -31.9505,
+    val longitude: Double = 115.8605
 )
 
 enum class WeatherCondition(val code: Int, val label: String) {
@@ -163,12 +243,31 @@ class NetroException(
     cause: Throwable? = null
 ) : Exception(message, cause)
 
+@Serializable
 data class ControllerSnapshot(
     val device: NetroDevice,
     val schedules: List<NetroSchedule>,
     val moistures: List<NetroMoisture>,
     val meta: NetroMeta?,
+    val whisperers: List<WhispererSnapshot> = emptyList(),
     val schedulesError: String? = null,
     val moisturesError: String? = null,
     val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class ZoneRuntimeStat(
+    val zoneIth: Int,
+    val totalMinutes: Long,
+    val runCount: Int,
+    val manualMinutes: Long,
+    val scheduledMinutes: Long
+)
+
+data class WateringAnalytics(
+    val windowDays: Int,
+    val totalMinutes: Long,
+    val totalRuns: Int,
+    val manualMinutes: Long,
+    val scheduledMinutes: Long,
+    val perZone: List<ZoneRuntimeStat>
 )

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PauseCircle
@@ -29,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.netroretic.app.data.model.NetroSchedule
+import com.netroretic.app.data.model.WateringAnalytics
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.EmeraldPrimary
 import com.netroretic.app.ui.theme.HydroSecondary
@@ -57,6 +60,8 @@ import com.netroretic.app.ui.theme.StandbyAmber
 import com.netroretic.app.ui.theme.StopRed
 import com.netroretic.app.ui.theme.WateringBlue
 import com.netroretic.app.ui.util.NetroTimeUtils
+import com.netroretic.app.ui.util.WateringAnalyticsCalculator
+import com.netroretic.app.ui.util.ZoneIconMapper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +73,11 @@ fun SchedulesScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Upcoming, 1 = History
     var selectedZoneFilter by remember { mutableStateOf<Int?>(null) }
+    var analyticsWindowDays by remember { mutableIntStateOf(7) }
+
+    val analytics = remember(uiState.schedules, analyticsWindowDays) {
+        WateringAnalyticsCalculator.compute(uiState.schedules, analyticsWindowDays)
+    }
 
     val baseList = if (selectedTab == 0) uiState.upcomingSchedules else uiState.historySchedules
     val filtered = remember(baseList, selectedZoneFilter) {
@@ -131,6 +141,14 @@ fun SchedulesScreen(
                     }
                 }
             }
+        }
+
+        item {
+            WateringAnalyticsCard(
+                analytics = analytics,
+                uiState = uiState,
+                onChangeWindow = { analyticsWindowDays = it }
+            )
         }
 
         item {
@@ -272,6 +290,120 @@ fun SchedulesScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun WateringAnalyticsCard(
+    analytics: WateringAnalytics,
+    uiState: NetroUiState,
+    onChangeWindow: (Int) -> Unit
+) {
+    ElevatedCard(
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.BarChart,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Watering Runtime",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(7, 14).forEach { days ->
+                        FilterChip(
+                            selected = analytics.windowDays == days,
+                            onClick = { onChangeWindow(days) },
+                            label = { Text("${days}d") }
+                        )
+                    }
+                }
+            }
+
+            if (analytics.totalRuns == 0) {
+                Text(
+                    text = "No completed watering runs in the last ${analytics.windowDays} days.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${analytics.totalMinutes} min total · ${analytics.totalRuns} runs",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Auto ${analytics.scheduledMinutes}m · Manual ${analytics.manualMinutes}m",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                val maxMins = (analytics.perZone.maxOfOrNull { it.totalMinutes } ?: 1L).coerceAtLeast(1L)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    analytics.perZone.forEach { stat ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = ZoneIconMapper.iconFor(uiState.zoneIcon(stat.zoneIth)),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = uiState.zoneDisplayName(stat.zoneIth),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Text(
+                                    text = "${stat.totalMinutes}m (${stat.runCount}×)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { stat.totalMinutes.toFloat() / maxMins.toFloat() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = EmeraldPrimary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

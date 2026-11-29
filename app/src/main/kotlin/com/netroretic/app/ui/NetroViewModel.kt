@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.netroretic.app.BuildConfig
+import com.netroretic.app.data.model.AppThemeMode
 import com.netroretic.app.data.model.ControllerSnapshot
 import com.netroretic.app.data.model.NetroApiVersion
 import com.netroretic.app.data.model.NetroDevice
@@ -12,11 +13,19 @@ import com.netroretic.app.data.model.NetroMoisture
 import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.data.model.QuickPreset
 import com.netroretic.app.data.model.WeatherCondition
+import com.netroretic.app.data.model.WeatherLocation
+import com.netroretic.app.data.model.WhispererSnapshot
+import com.netroretic.app.data.model.ZoneIconType
 import com.netroretic.app.data.prefs.NetroPreferences
 import com.netroretic.app.data.prefs.UserSettings
 import com.netroretic.app.data.repository.NetroRepository
 import com.netroretic.app.data.update.AppReleaseInfo
 import com.netroretic.app.data.update.GitHubUpdateManager
+import com.netroretic.app.data.weather.LocalWeatherSummary
+import com.netroretic.app.data.weather.OpenMeteoClient
+import com.netroretic.app.notification.WateringNotificationManager
+import com.netroretic.app.ui.util.NetroTimeUtils
+import com.netroretic.app.widget.NetroWidgetProvider
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -49,9 +58,18 @@ data class AppUpdateUiState(
     val bannerDismissed: Boolean = false
 )
 
+data class LocalWeatherUiState(
+    val isLoading: Boolean = false,
+    val summary: LocalWeatherSummary? = null,
+    val errorMessage: String? = null,
+    val isSearchingLocations: Boolean = false,
+    val locationResults: List<WeatherLocation> = emptyList()
+)
+
 data class NetroUiState(
     val settings: UserSettings = UserSettings(),
     val snapshot: ControllerSnapshot? = null,
+    val isShowingCachedData: Boolean = false,
     val isInitialLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isActionInProgress: Boolean = false,
@@ -59,12 +77,14 @@ data class NetroUiState(
     val snackbarMessage: String? = null,
     val nowEpochSeconds: Long = Instant.now().epochSecond,
     val connectionTest: ConnectionTestState = ConnectionTestState(),
-    val updateState: AppUpdateUiState = AppUpdateUiState()
+    val updateState: AppUpdateUiState = AppUpdateUiState(),
+    val weatherUi: LocalWeatherUiState = LocalWeatherUiState()
 ) {
     val device: NetroDevice? get() = snapshot?.device
     val meta: NetroMeta? get() = snapshot?.meta
     val schedules: List<NetroSchedule> get() = snapshot?.schedules.orEmpty()
     val moistures: List<NetroMoisture> get() = snapshot?.moistures.orEmpty()
+    val whisperers: List<WhispererSnapshot> get() = snapshot?.whisperers.orEmpty()
     val schedulesError: String? get() = snapshot?.schedulesError
 
     val executingSchedule: NetroSchedule?
@@ -89,6 +109,8 @@ data class NetroUiState(
         val hwName = device?.zones?.firstOrNull { it.ith == ith }?.name ?: "Zone $ith"
         return settings.displayZoneName(ith, hwName)
     }
+
+    fun zoneIcon(ith: Int): ZoneIconType = settings.zoneIcon(ith)
 }
 
 class NetroViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,6 +119,7 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = NetroPreferences(appContext)
     private val repository = NetroRepository()
     private val updateManager = GitHubUpdateManager()
+    private val openMeteo = OpenMeteoClient()
 
     private val _uiState = MutableStateFlow(NetroUiState())
     val uiState: StateFlow<NetroUiState> = _uiState.asStateFlow()
@@ -104,27 +127,222 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
     private var tickerJob: Job? = null
     private var autoRefreshJob: Job? = null
     private var lastLoadedKeySignature: String? = null
+    private var lastActiveWateringZoneName: String? = null
 
     init {
+        WateringNotificationManager.ensureChannels(appContext)
         observeSettings()
         checkForUpdates(manual = false)
     }
+
+    private fun signatureFor(s: UserSettings): String =
+        "${s.activeControllerId}|${s.apiKey}|${s.apiVersion}|${s.demoMode}|${s.whisperers.joinToString(",") { it.id }}"
 
     private fun observeSettings() {
         viewModelScope.launch {
             preferences.settingsFlow
                 .distinctUntilChanged()
                 .collect { newSettings ->
-                    val signature = "${newSettings.apiKey}|${newSettings.apiVersion}|${newSettings.demoMode}"
-                    val credentialsChanged = signature != lastLoadedKeySignature
+                    val signature = signatureFor(newSettings)
+                    val sourceChanged = signature != lastLoadedKeySignature
                     _uiState.update { it.copy(settings = newSettings) }
-                    if (credentialsChanged) {
+                    if (sourceChanged) {
                         lastLoadedKeySignature = signature
-                        refresh(isInitial = _uiState.value.snapshot == null)
+                        // Load cached snapshot first for instant UI render
+                        val cached = preferences.loadCachedSnapshot(signature)
+                        if (cached != null) {
+                            _uiState.update {
+                                it.copy(
+                                    snapshot = cached,
+                                    isShowingCachedData = true,
+                                    isInitialLoading = false
+                                )
+                            }
+                            refresh(isInitial = false)
+                        } else {
+                            refresh(isInitial = true)
+                        }
                     }
                 }
         }
     }
+
+    fun refresh(isInitial: Boolean = false) {
+        val settings = _uiState.value.settings
+        val signature = signatureFor(settings)
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInitialLoading = isInitial && it.snapshot == null,
+                    isRefreshing = !isInitial || it.snapshot != null,
+                    errorMessage = null
+                )
+            }
+            runCatching { repository.fetchSnapshot(settings) }
+                .onSuccess { snapshot ->
+                    preferences.saveCachedSnapshot(signature, snapshot)
+                    _uiState.update {
+                        it.copy(
+                            snapshot = snapshot,
+                            isShowingCachedData = false,
+                            isInitialLoading = false,
+                            isRefreshing = false,
+                            errorMessage = null,
+                            nowEpochSeconds = Instant.now().epochSecond
+                        )
+                    }
+                    syncActiveWateringTimersAndNotifications(snapshot, settings)
+                    NetroWidgetProvider.updateAllWidgets(appContext, settings, snapshot)
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isInitialLoading = false,
+                            isRefreshing = false,
+                            errorMessage = error.message ?: "Unable to connect to Netro"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun syncActiveWateringTimersAndNotifications(
+        snapshot: ControllerSnapshot,
+        settings: UserSettings
+    ) {
+        val executing = snapshot.schedules.firstOrNull { it.isExecuting }
+        val active = snapshot.device.isWatering || executing != null
+
+        if (active) {
+            val zoneName = executing?.let {
+                val hw = snapshot.device.zones.firstOrNull { z -> z.ith == it.zone }?.name ?: "Zone ${it.zone}"
+                settings.displayZoneName(it.zone, hw)
+            } ?: snapshot.device.name
+            lastActiveWateringZoneName = zoneName
+
+            if (settings.notificationsEnabled) {
+                WateringNotificationManager.showWateringActive(
+                    context = appContext,
+                    zoneName = zoneName,
+                    endTimeLabel = executing?.let { NetroTimeUtils.formatShortTime(it.localEndTime) },
+                    source = executing?.source
+                )
+            }
+
+            if (tickerJob?.isActive != true) {
+                tickerJob = viewModelScope.launch {
+                    while (isActive) {
+                        _uiState.update { it.copy(nowEpochSeconds = Instant.now().epochSecond) }
+                        delay(1000L)
+                    }
+                }
+            }
+            if (autoRefreshJob?.isActive != true) {
+                autoRefreshJob = viewModelScope.launch {
+                    while (isActive) {
+                        delay(30_000L)
+                        refresh(isInitial = false)
+                    }
+                }
+            }
+        } else {
+            val previouslyWatering = lastActiveWateringZoneName
+            if (previouslyWatering != null) {
+                lastActiveWateringZoneName = null
+                if (settings.notificationsEnabled) {
+                    WateringNotificationManager.showWateringFinished(appContext, previouslyWatering)
+                } else {
+                    WateringNotificationManager.cancelActive(appContext)
+                }
+            } else {
+                WateringNotificationManager.cancelActive(appContext)
+            }
+            tickerJob?.cancel()
+            tickerJob = null
+            autoRefreshJob?.cancel()
+            autoRefreshJob = null
+        }
+    }
+
+    // --- Local Weather (Open-Meteo) ---
+
+    fun fetchLocalWeather() {
+        val location = _uiState.value.settings.weatherLocation
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(weatherUi = it.weatherUi.copy(isLoading = true, errorMessage = null))
+            }
+            runCatching { openMeteo.fetchTodayWeather(location) }
+                .onSuccess { summary ->
+                    _uiState.update {
+                        it.copy(
+                            weatherUi = it.weatherUi.copy(
+                                isLoading = false,
+                                summary = summary,
+                                errorMessage = null
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            weatherUi = it.weatherUi.copy(
+                                isLoading = false,
+                                errorMessage = err.message ?: "Unable to fetch local weather"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun searchWeatherLocations(query: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(weatherUi = it.weatherUi.copy(isSearchingLocations = true, errorMessage = null))
+            }
+            runCatching { openMeteo.searchLocations(query) }
+                .onSuccess { results ->
+                    _uiState.update {
+                        it.copy(
+                            weatherUi = it.weatherUi.copy(
+                                isSearchingLocations = false,
+                                locationResults = results
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            weatherUi = it.weatherUi.copy(
+                                isSearchingLocations = false,
+                                errorMessage = err.message ?: "Location search failed"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun selectWeatherLocation(location: WeatherLocation) {
+        viewModelScope.launch {
+            preferences.setWeatherLocation(location)
+            _uiState.update {
+                it.copy(weatherUi = it.weatherUi.copy(locationResults = emptyList(), summary = null))
+            }
+            fetchLocalWeather()
+        }
+    }
+
+    fun clearWeatherUiError() {
+        _uiState.update {
+            it.copy(weatherUi = it.weatherUi.copy(errorMessage = null, locationResults = emptyList()))
+        }
+    }
+
+    // --- GitHub Auto-Updater ---
 
     fun checkForUpdates(manual: Boolean = false) {
         viewModelScope.launch {
@@ -250,67 +468,7 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refresh(isInitial: Boolean = false) {
-        val settings = _uiState.value.settings
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isInitialLoading = isInitial && it.snapshot == null,
-                    isRefreshing = !isInitial,
-                    errorMessage = null
-                )
-            }
-            runCatching { repository.fetchSnapshot(settings) }
-                .onSuccess { snapshot ->
-                    _uiState.update {
-                        it.copy(
-                            snapshot = snapshot,
-                            isInitialLoading = false,
-                            isRefreshing = false,
-                            errorMessage = null,
-                            nowEpochSeconds = Instant.now().epochSecond
-                        )
-                    }
-                    syncActiveWateringTimers(snapshot)
-                }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(
-                            isInitialLoading = false,
-                            isRefreshing = false,
-                            errorMessage = error.message ?: "Unable to connect to Netro"
-                        )
-                    }
-                }
-        }
-    }
-
-    private fun syncActiveWateringTimers(snapshot: ControllerSnapshot) {
-        val active = snapshot.device.isWatering || snapshot.schedules.any { it.isExecuting }
-        if (active) {
-            if (tickerJob?.isActive != true) {
-                tickerJob = viewModelScope.launch {
-                    while (isActive) {
-                        _uiState.update { it.copy(nowEpochSeconds = Instant.now().epochSecond) }
-                        delay(1000L)
-                    }
-                }
-            }
-            if (autoRefreshJob?.isActive != true) {
-                autoRefreshJob = viewModelScope.launch {
-                    while (isActive) {
-                        delay(30_000L)
-                        refresh(isInitial = false)
-                    }
-                }
-            }
-        } else {
-            tickerJob?.cancel()
-            tickerJob = null
-            autoRefreshJob?.cancel()
-            autoRefreshJob = null
-        }
-    }
+    // --- Controller Controls ---
 
     fun startWatering(zones: List<Int>, durationMinutes: Int, delayMinutes: Int = 0) {
         val settings = _uiState.value.settings
@@ -334,6 +492,8 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopWatering() {
         val settings = _uiState.value.settings
+        lastActiveWateringZoneName = null
+        WateringNotificationManager.cancelActive(appContext)
         runAction("Stopped all watering") {
             repository.stopWatering(settings)
         }
@@ -377,22 +537,20 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveCustomZoneName(zoneIth: Int, customName: String) {
+    // --- Preferences & Profiles ---
+
+    fun saveZoneCustomization(zoneIth: Int, customName: String, icon: ZoneIconType) {
         viewModelScope.launch {
-            preferences.setCustomZoneName(zoneIth, customName)
-            val msg = if (customName.isBlank()) {
-                "Reset Zone $zoneIth to default name"
-            } else {
-                "Renamed Zone $zoneIth to \"${customName.trim()}\""
-            }
-            _uiState.update { it.copy(snackbarMessage = msg) }
+            preferences.setZoneCustomization(zoneIth, customName, icon)
+            val label = customName.trim().ifBlank { "Zone $zoneIth" }
+            _uiState.update { it.copy(snackbarMessage = "Updated Zone $zoneIth ($label)") }
         }
     }
 
     fun clearCustomZoneNames() {
         viewModelScope.launch {
             preferences.clearCustomZoneNames()
-            _uiState.update { it.copy(snackbarMessage = "Reset all custom zone names") }
+            _uiState.update { it.copy(snackbarMessage = "Reset all zone names and icons") }
         }
     }
 
@@ -417,21 +575,70 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveCredentials(apiKey: String, version: NetroApiVersion, demoMode: Boolean) {
+    fun saveActiveCredentials(label: String, apiKey: String, version: NetroApiVersion, demoMode: Boolean) {
         viewModelScope.launch {
-            preferences.saveCredentials(apiKey, version, demoMode)
+            preferences.saveActiveCredentials(label, apiKey, version, demoMode)
             _uiState.update {
                 it.copy(
                     connectionTest = ConnectionTestState(),
-                    snackbarMessage = if (demoMode) "Demo Mode enabled" else "Connection settings saved"
+                    snackbarMessage = if (demoMode) "Demo Mode enabled" else "Controller settings saved"
                 )
             }
         }
     }
 
-    fun setDemoMode(enabled: Boolean) {
+    fun addController(label: String, apiKey: String, version: NetroApiVersion) {
+        if (apiKey.isBlank()) return
         viewModelScope.launch {
-            preferences.setDemoMode(enabled)
+            preferences.addController(label, apiKey, version)
+            _uiState.update { it.copy(snackbarMessage = "Added controller \"${label.ifBlank { "Controller" }}\"") }
+        }
+    }
+
+    fun selectController(controllerId: String) {
+        viewModelScope.launch {
+            preferences.selectController(controllerId)
+        }
+    }
+
+    fun deleteController(controllerId: String) {
+        viewModelScope.launch {
+            preferences.deleteController(controllerId)
+            _uiState.update { it.copy(snackbarMessage = "Controller removed") }
+        }
+    }
+
+    fun addWhisperer(label: String, apiKey: String, version: NetroApiVersion) {
+        if (apiKey.isBlank()) return
+        viewModelScope.launch {
+            preferences.addWhisperer(label, apiKey, version)
+            _uiState.update { it.copy(snackbarMessage = "Added Whisperer sensor") }
+        }
+    }
+
+    fun deleteWhisperer(whispererId: String) {
+        viewModelScope.launch {
+            preferences.deleteWhisperer(whispererId)
+            _uiState.update { it.copy(snackbarMessage = "Whisperer sensor removed") }
+        }
+    }
+
+    fun setDemoMode(enabled: Boolean) {
+        viewModelScope.launch { preferences.setDemoMode(enabled) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { preferences.setThemeMode(mode) }
+    }
+
+    fun setConfirmQuickRun(enabled: Boolean) {
+        viewModelScope.launch { preferences.setConfirmQuickRun(enabled) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setNotificationsEnabled(enabled)
+            if (!enabled) WateringNotificationManager.cancelActive(appContext)
         }
     }
 

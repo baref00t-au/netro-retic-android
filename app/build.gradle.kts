@@ -39,8 +39,8 @@ android {
     applicationId = "com.netroretic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.1.1"
+    versionCode = 4
+    versionName = "1.2.0"
 
     buildConfigField("String", "DEFAULT_NETRO_KEY", "\"$defaultNetroKey\"")
     buildConfigField("String", "DEFAULT_NETRO_API_VERSION", "\"$defaultNetroApiVersion\"")
