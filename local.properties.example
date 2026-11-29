@@ -1,0 +1,9 @@
+# Copy to local.properties (gitignored) and fill in your local SDK path and optional Netro credentials.
+# Or run: powershell -ExecutionPolicy Bypass -File ".\scripts\set-netro-key.ps1"
+
+sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
+
+# Optional: bundle a default Netro key into debug builds so the app connects immediately on launch.
+# Supported values for netro.defaultApiVersion: V2 (API Key from netrohome.com) or V1 (device serial number).
+netro.defaultKey=
+netro.defaultApiVersion=V2
