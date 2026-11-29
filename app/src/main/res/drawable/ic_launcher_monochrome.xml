@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Spray droplets -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,38.5m-2.3,0a2.3,2.3 0,1 1,4.6 0a2.3,2.3 0,1 1,-4.6 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43.5,31.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64.5,31.5m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M72,38.5m-2.3,0a2.3,2.3 0,1 1,4.6 0a2.3,2.3 0,1 1,-4.6 0" />
+
+    <!-- Droplet silhouette with clean negative-space leaf cutout (evenOdd) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,28.5 C54,28.5 35.5,49 35.5,61.2 C35.5,71.6 43.8,80 54,80 C64.2,80 72.5,71.6 72.5,61.2 C72.5,49 54,28.5 54,28.5 Z M53.5,73.5 C61.2,72.8 66,66.2 65.4,58.5 C58.4,59.2 52.8,65 53.5,73.5 Z" />
+</vector>
