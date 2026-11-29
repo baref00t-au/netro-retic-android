@@ -1,5 +1,7 @@
 package com.netroretic.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,8 @@ import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -51,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
+import com.netroretic.app.ui.screens.AppUpdateDialog
 import com.netroretic.app.ui.screens.ConfirmPresetDialog
 import com.netroretic.app.ui.screens.DashboardScreen
 import com.netroretic.app.ui.screens.MoistureAdjustDialog
@@ -76,9 +82,11 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var showRainDelay by remember { mutableStateOf(false) }
     var showWeatherReport by remember { mutableStateOf(false) }
     var showMultiZoneSheet by remember { mutableStateOf(false) }
@@ -99,12 +107,10 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Netro Retic",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = "Netro Retic",
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 actions = {
                     IconButton(
@@ -117,7 +123,15 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                         viewModel.clearConnectionTest()
                         showSettings = true
                     }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        BadgedBox(
+                            badge = {
+                                if (uiState.updateState.availableRelease != null) {
+                                    Badge()
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -179,7 +193,10 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                                     } else {
                                         viewModel.setDemoMode(false)
                                     }
-                                }
+                                },
+                                onOpenUpdateDialog = { showUpdateDialog = true },
+                                onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
+                                onRefresh = { viewModel.refresh(isInitial = false) }
                             )
                             AppTab.ZONES -> ZonesScreen(
                                 uiState = uiState,
@@ -193,7 +210,9 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                             )
                             AppTab.SCHEDULE -> SchedulesScreen(
                                 uiState = uiState,
-                                onOpenRainDelay = { showRainDelay = true }
+                                onOpenRainDelay = { showRainDelay = true },
+                                onResumeController = { viewModel.setControllerEnabled(true) },
+                                onRetry = { viewModel.refresh(isInitial = false) }
                             )
                             AppTab.MOISTURE -> MoistureScreen(
                                 uiState = uiState,
@@ -286,7 +305,24 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             onSaveCredentials = { key, ver, demo -> viewModel.saveCredentials(key, ver, demo) },
             onTestConnection = { key, ver -> viewModel.testConnection(key, ver) },
             onDeletePreset = { id -> viewModel.deletePreset(id) },
-            onResetZoneNames = { viewModel.clearCustomZoneNames() }
+            onResetZoneNames = { viewModel.clearCustomZoneNames() },
+            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+            onOpenUpdateDialog = { showUpdateDialog = true }
+        )
+    }
+
+    if (showUpdateDialog && uiState.updateState.availableRelease != null) {
+        AppUpdateDialog(
+            updateState = uiState.updateState,
+            onDismiss = { showUpdateDialog = false },
+            onDownloadAndInstall = { viewModel.downloadAndInstallUpdate() },
+            onOpenPermissionSettings = { viewModel.openInstallPermissionSettings() },
+            onInstallDownloaded = { viewModel.installDownloadedApkIfPermitted() },
+            onOpenReleasePage = { url ->
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            }
         )
     }
 }

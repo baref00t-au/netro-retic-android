@@ -20,6 +20,7 @@ A clean, fast native Android app (Kotlin + Jetpack Compose + Material 3) for man
 - **Settings & Demo Mode**
   - Switch seamlessly between **Netro Public API v2 (API Key)** and **v1 (Serial Number)** with a live **Test Connection** check.
   - Built-in **Demo Mode** simulating a 6-zone Sprite so you can test every button without opening real valves.
+  - **Automatic GitHub Updates** — checks GitHub Releases on app launch (and manually in Settings), downloads the new APK with a progress bar, and launches Android's installer in-app.
 
 ## Prerequisites
 
@@ -83,6 +84,25 @@ app/src/main/kotlin/com/netroretic/app/
     ├── theme/                      # Botanical emerald & hydro sky light/dark Material 3 theme
     └── util/NetroTimeUtils.kt      # UTC/local time parsing, duration & countdown formatting
 ```
+
+## Auto-Updates via GitHub Releases
+
+On launch (and via **Settings → App Updates → Check**), Netro Retic checks the latest GitHub Release at:
+
+```
+https://api.github.com/repos/baref00t-au/netro-retic-android/releases/latest
+```
+
+When a release tag (e.g., `v1.2.0`) is newer than the installed `versionName` and includes an `.apk` asset, the app shows an **Update Available** banner on the Home screen and lets you download and install it directly.
+
+### Publishing a new release
+
+1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, commit, and push.
+2. Push a matching tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`) — the included [release workflow](.github/workflows/release.yml) runs unit tests, builds the APK, and creates the GitHub Release automatically.
+
+> **Important (consistent APK signing for in-place updates):** Android only allows an APK to upgrade an existing install in-place if both APKs are signed with the **same keystore**.
+> - **Option A (GitHub Actions — recommended):** Generate a release keystore once (`keytool -genkey -v -keystore release.keystore -alias netroretic -keyalg RSA -keysize 2048 -validity 10000`), base64-encode it, and add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` under **GitHub Repo → Settings → Secrets and variables → Actions**. Also add `signing.*` to your local gitignored `local.properties` if you build release APKs locally.
+> - **Option B (Local release script):** Run `.\scripts\publish-release.ps1 -Version 1.2.0` to build with your consistent local keystore and publish via `gh release create`.
 
 ## API Coverage & Limitations
 

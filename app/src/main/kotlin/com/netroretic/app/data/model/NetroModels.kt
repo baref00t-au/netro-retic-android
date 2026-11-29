@@ -168,5 +168,7 @@ data class ControllerSnapshot(
     val schedules: List<NetroSchedule>,
     val moistures: List<NetroMoisture>,
     val meta: NetroMeta?,
+    val schedulesError: String? = null,
+    val moisturesError: String? = null,
     val fetchedAtMillis: Long = System.currentTimeMillis()
 )

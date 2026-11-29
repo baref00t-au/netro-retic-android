@@ -3,6 +3,7 @@ package com.netroretic.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.netroretic.app.BuildConfig
 import com.netroretic.app.data.model.ControllerSnapshot
 import com.netroretic.app.data.model.NetroApiVersion
 import com.netroretic.app.data.model.NetroDevice
@@ -14,6 +15,9 @@ import com.netroretic.app.data.model.WeatherCondition
 import com.netroretic.app.data.prefs.NetroPreferences
 import com.netroretic.app.data.prefs.UserSettings
 import com.netroretic.app.data.repository.NetroRepository
+import com.netroretic.app.data.update.AppReleaseInfo
+import com.netroretic.app.data.update.GitHubUpdateManager
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -33,6 +37,18 @@ data class ConnectionTestState(
     val errorMessage: String? = null
 )
 
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: AppReleaseInfo? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedApk: File? = null,
+    val needsInstallPermission: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val bannerDismissed: Boolean = false
+)
+
 data class NetroUiState(
     val settings: UserSettings = UserSettings(),
     val snapshot: ControllerSnapshot? = null,
@@ -42,12 +58,14 @@ data class NetroUiState(
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
     val nowEpochSeconds: Long = Instant.now().epochSecond,
-    val connectionTest: ConnectionTestState = ConnectionTestState()
+    val connectionTest: ConnectionTestState = ConnectionTestState(),
+    val updateState: AppUpdateUiState = AppUpdateUiState()
 ) {
     val device: NetroDevice? get() = snapshot?.device
     val meta: NetroMeta? get() = snapshot?.meta
     val schedules: List<NetroSchedule> get() = snapshot?.schedules.orEmpty()
     val moistures: List<NetroMoisture> get() = snapshot?.moistures.orEmpty()
+    val schedulesError: String? get() = snapshot?.schedulesError
 
     val executingSchedule: NetroSchedule?
         get() = schedules.firstOrNull { it.isExecuting }
@@ -75,8 +93,10 @@ data class NetroUiState(
 
 class NetroViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val preferences = NetroPreferences(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val preferences = NetroPreferences(appContext)
     private val repository = NetroRepository()
+    private val updateManager = GitHubUpdateManager()
 
     private val _uiState = MutableStateFlow(NetroUiState())
     val uiState: StateFlow<NetroUiState> = _uiState.asStateFlow()
@@ -87,6 +107,7 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         observeSettings()
+        checkForUpdates(manual = false)
     }
 
     private fun observeSettings() {
@@ -102,6 +123,130 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
                         refresh(isInitial = _uiState.value.snapshot == null)
                     }
                 }
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                        statusMessage = if (manual) "Checking GitHub Releases..." else it.updateState.statusMessage
+                    )
+                )
+            }
+            runCatching { updateManager.checkForUpdate(BuildConfig.VERSION_NAME) }
+                .onSuccess { release ->
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isChecking = false,
+                                availableRelease = release,
+                                bannerDismissed = if (manual) false else it.updateState.bannerDismissed,
+                                statusMessage = when {
+                                    release != null -> "Update available: v${release.versionName}"
+                                    manual -> "You're up to date (v${BuildConfig.VERSION_NAME})"
+                                    else -> null
+                                },
+                                errorMessage = null
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isChecking = false,
+                                statusMessage = null,
+                                errorMessage = if (manual) (err.message ?: "Update check failed") else null
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val release = _uiState.value.updateState.availableRelease ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        errorMessage = null,
+                        needsInstallPermission = false
+                    )
+                )
+            }
+            runCatching {
+                updateManager.downloadApk(appContext, release) { progress ->
+                    _uiState.update {
+                        it.copy(updateState = it.updateState.copy(downloadProgress = progress))
+                    }
+                }
+            }.onSuccess { apkFile ->
+                if (GitHubUpdateManager.canInstallPackages(appContext)) {
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isDownloading = false,
+                                downloadedApk = apkFile,
+                                needsInstallPermission = false
+                            )
+                        )
+                    }
+                    GitHubUpdateManager.launchApkInstaller(appContext, apkFile)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                isDownloading = false,
+                                downloadedApk = apkFile,
+                                needsInstallPermission = true
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            errorMessage = err.message ?: "Download failed"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun openInstallPermissionSettings() {
+        GitHubUpdateManager.openInstallPermissionSettings(appContext)
+    }
+
+    fun installDownloadedApkIfPermitted() {
+        val apk = _uiState.value.updateState.downloadedApk ?: return
+        if (!apk.exists()) {
+            downloadAndInstallUpdate()
+            return
+        }
+        if (GitHubUpdateManager.canInstallPackages(appContext)) {
+            _uiState.update {
+                it.copy(updateState = it.updateState.copy(needsInstallPermission = false))
+            }
+            GitHubUpdateManager.launchApkInstaller(appContext, apk)
+        } else {
+            GitHubUpdateManager.openInstallPermissionSettings(appContext)
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update {
+            it.copy(updateState = it.updateState.copy(bannerDismissed = true))
         }
     }
 
@@ -197,15 +342,15 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
     fun setRainDelay(days: Int) {
         val settings = _uiState.value.settings
         val label = if (days == 1) "1 day" else "$days days"
-        runAction("Watering paused for $label") {
+        runAction("Watering paused for $label", postDelayMs = 1200L) {
             repository.setRainDelay(settings, days)
         }
     }
 
     fun setControllerEnabled(enabled: Boolean) {
         val settings = _uiState.value.settings
-        val message = if (enabled) "Controller enabled (Online)" else "Controller set to Standby"
-        runAction(message) {
+        val message = if (enabled) "Controller resumed (Online)" else "Controller set to Standby"
+        runAction(message, postDelayMs = 1200L) {
             repository.setControllerEnabled(settings, enabled)
         }
     }
@@ -328,7 +473,11 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(snackbarMessage = null) }
     }
 
-    private fun runAction(successMessage: String, block: suspend () -> NetroMeta?) {
+    private fun runAction(
+        successMessage: String,
+        postDelayMs: Long = 500L,
+        block: suspend () -> NetroMeta?
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isActionInProgress = true, errorMessage = null) }
             runCatching { block() }
@@ -339,7 +488,7 @@ class NetroViewModel(application: Application) : AndroidViewModel(application) {
                             snackbarMessage = successMessage
                         )
                     }
-                    delay(450L)
+                    delay(postDelayMs)
                     refresh(isInitial = false)
                 }
                 .onFailure { err ->

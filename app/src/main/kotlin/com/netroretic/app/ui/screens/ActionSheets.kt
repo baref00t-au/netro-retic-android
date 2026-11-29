@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -32,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -60,13 +62,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.netroretic.app.BuildConfig
 import com.netroretic.app.data.model.NetroApiVersion
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
 import com.netroretic.app.data.model.WeatherCondition
+import com.netroretic.app.ui.AppUpdateUiState
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.OnlineGreen
 import com.netroretic.app.ui.theme.StopRed
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -546,7 +551,9 @@ fun SettingsBottomSheet(
     onSaveCredentials: (apiKey: String, version: NetroApiVersion, demoMode: Boolean) -> Unit,
     onTestConnection: (apiKey: String, version: NetroApiVersion) -> Unit,
     onDeletePreset: (String) -> Unit,
-    onResetZoneNames: () -> Unit
+    onResetZoneNames: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit
 ) {
     var apiKey by remember(uiState.settings.apiKey) { mutableStateOf(uiState.settings.apiKey) }
     var apiVersion by remember(uiState.settings.apiVersion) { mutableStateOf(uiState.settings.apiVersion) }
@@ -729,6 +736,192 @@ fun SettingsBottomSheet(
                     Text("Reset All Custom Zone Names")
                 }
             }
+
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("App Updates (GitHub)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !uiState.updateState.isChecking,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (uiState.updateState.isChecking) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("Check")
+                    }
+                }
+
+                uiState.updateState.statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (uiState.updateState.availableRelease != null) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                uiState.updateState.errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StopRed
+                    )
+                }
+
+                uiState.updateState.availableRelease?.let { release ->
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenUpdateDialog()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Install Update v${release.versionName}")
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+fun AppUpdateDialog(
+    updateState: AppUpdateUiState,
+    onDismiss: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onInstallDownloaded: () -> Unit,
+    onOpenReleasePage: (String) -> Unit
+) {
+    val release = updateState.availableRelease ?: return
+    val sizeLabel = if (release.apkSizeBytes > 0L) {
+        String.format(Locale.US, "%.1f MB", release.apkSizeBytes / (1024.0 * 1024.0))
+    } else null
+
+    AlertDialog(
+        onDismissRequest = { if (!updateState.isDownloading) onDismiss() },
+        icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+        title = { Text("Update Available · v${release.versionName}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = buildString {
+                        append("Current: v${BuildConfig.VERSION_NAME} → New: v${release.versionName}")
+                        if (sizeLabel != null) append(" ($sizeLabel)")
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                if (release.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = release.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (updateState.isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val pct = (updateState.downloadProgress * 100).roundToInt()
+                        Text(
+                            text = "Downloading APK... $pct%",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        LinearProgressIndicator(
+                            progress = { updateState.downloadProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (updateState.needsInstallPermission) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Allow installing updates",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Android requires enabling \"Allow from this source\" for Netro Retic once. Tap Open Settings, enable it, then return and tap Install.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                onClick = onOpenPermissionSettings,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Open Permission Settings")
+                            }
+                        }
+                    }
+                }
+
+                updateState.errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StopRed
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                release.apkDownloadUrl == null -> {
+                    Button(onClick = { onOpenReleasePage(release.releasePageUrl) }) {
+                        Text("Open GitHub")
+                    }
+                }
+                updateState.needsInstallPermission || updateState.downloadedApk?.exists() == true -> {
+                    Button(
+                        onClick = onInstallDownloaded,
+                        enabled = !updateState.isDownloading
+                    ) {
+                        Text("Install APK")
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onDownloadAndInstall,
+                        enabled = !updateState.isDownloading
+                    ) {
+                        Text(if (updateState.isDownloading) "Downloading..." else "Download & Install")
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (!updateState.isDownloading) {
+                TextButton(onClick = onDismiss) { Text("Later") }
+            }
+        }
+    )
 }

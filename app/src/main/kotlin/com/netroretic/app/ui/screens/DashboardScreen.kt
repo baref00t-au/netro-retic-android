@@ -23,12 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,6 +61,7 @@ import com.netroretic.app.data.model.NetroMeta
 import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
+import com.netroretic.app.data.update.AppReleaseInfo
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.DryOrange
 import com.netroretic.app.ui.theme.EmeraldPrimary
@@ -80,17 +84,35 @@ fun DashboardScreen(
     onQuickRunZone: (NetroZone) -> Unit,
     onNavigateToZones: () -> Unit,
     onNavigateToSchedules: () -> Unit,
-    onExitDemoMode: () -> Unit
+    onExitDemoMode: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
+    onRefresh: () -> Unit
 ) {
     val device = uiState.device
     val executing = uiState.executingSchedule
-    val nextScheduled = uiState.upcomingSchedules.firstOrNull { !it.isExecuting }
+    val upcomingNonActive = uiState.upcomingSchedules.filterNot { it.isExecuting }
+    val nextScheduled = upcomingNonActive.firstOrNull()
+    val sameDayMoreCount = if (nextScheduled != null) {
+        upcomingNonActive.count { it.localDate == nextScheduled.localDate } - 1
+    } else 0
+    val updateRelease = uiState.updateState.availableRelease
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (updateRelease != null && !uiState.updateState.bannerDismissed) {
+            item {
+                UpdateAvailableBanner(
+                    release = updateRelease,
+                    onUpdateClick = onOpenUpdateDialog,
+                    onDismiss = onDismissUpdateBanner
+                )
+            }
+        }
+
         if (uiState.settings.demoMode) {
             item {
                 DemoModeBanner(onSwitchToLive = onExitDemoMode)
@@ -162,7 +184,13 @@ fun DashboardScreen(
             Spacer(Modifier.height(8.dp))
             NextUpCard(
                 schedule = nextScheduled,
+                sameDayMoreCount = sameDayMoreCount,
                 zoneName = nextScheduled?.let { uiState.zoneDisplayName(it.zone) },
+                isStandby = device?.isStandby == true,
+                schedulesError = uiState.schedulesError,
+                isBusy = uiState.isActionInProgress,
+                onResumeController = { onToggleStandby(true) },
+                onRetry = onRefresh,
                 onClick = onNavigateToSchedules
             )
         }
@@ -184,6 +212,58 @@ fun DashboardScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    release: AppReleaseInfo,
+    onUpdateClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Update available · v${release.versionName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "Tap Update to download from GitHub",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
+            }
+            TextButton(onClick = onUpdateClick) {
+                Text("Update", fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss update banner",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                )
+            }
+        }
     }
 }
 
@@ -596,7 +676,13 @@ private fun PresetCard(
 @Composable
 private fun NextUpCard(
     schedule: NetroSchedule?,
+    sameDayMoreCount: Int,
     zoneName: String?,
+    isStandby: Boolean,
+    schedulesError: String?,
+    isBusy: Boolean,
+    onResumeController: () -> Unit,
+    onRetry: () -> Unit,
     onClick: () -> Unit
 ) {
     ElevatedCard(
@@ -604,70 +690,135 @@ private fun NextUpCard(
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        if (schedule == null) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CalendarMonth,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "No upcoming watering scheduled in the next 14 days.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = zoneName ?: "Zone ${schedule.zone}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${NetroTimeUtils.friendlyDateHeader(schedule.localDate)} · ${NetroTimeUtils.formatShortTime(schedule.localStartTime)} – ${NetroTimeUtils.formatShortTime(schedule.localEndTime)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.secondaryContainer
+        when {
+            schedulesError != null -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "${NetroTimeUtils.durationMinutes(schedule)} min",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        text = "Couldn't load schedules: $schedulesError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StopRed,
+                        modifier = Modifier.weight(1f)
                     )
+                    TextButton(onClick = onRetry) { Text("Retry") }
+                }
+            }
+            schedule == null && isStandby -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PauseCircle,
+                            contentDescription = null,
+                            tint = StandbyAmber
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Controller is in Standby",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Netro pauses and hides upcoming schedules while in Standby. Resume to restore your schedule.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onResumeController,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Resume Controller")
+                    }
+                }
+            }
+            schedule == null -> {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "No upcoming watering scheduled in the next 30 days (check if a Rain Delay is active).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            else -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = zoneName ?: "Zone ${schedule.zone}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${NetroTimeUtils.friendlyDateHeader(schedule.localDate)} · ${NetroTimeUtils.formatShortTime(schedule.localStartTime)} – ${NetroTimeUtils.formatShortTime(schedule.localEndTime)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (sameDayMoreCount > 0) {
+                                Text(
+                                    text = "+$sameDayMoreCount more zone${if (sameDayMoreCount == 1) "" else "s"} that day",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "${NetroTimeUtils.durationMinutes(schedule)} min",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }

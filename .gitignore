@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Signing keys & local release APKs
+*.keystore
+*.jks
+netro-retic-*.apk

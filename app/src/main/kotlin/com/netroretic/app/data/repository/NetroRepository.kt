@@ -35,25 +35,28 @@ class NetroRepository(
         val version = settings.apiVersion
 
         val today = LocalDate.now()
-        val scheduleStart = today.minusDays(7).toString()
-        val scheduleEnd = today.plusDays(14).toString()
+        val scheduleStart = today.minusDays(14).toString()
+        val scheduleEnd = today.plusDays(30).toString()
         val moistureStart = today.minusDays(7).toString()
         val moistureEnd = today.toString()
 
         val infoDeferred = async { api.getInfo(key, version) }
         val schedulesDeferred = async {
-            runCatching { api.getSchedules(key, version, scheduleStart, scheduleEnd) }.getOrNull()
+            runCatching { api.getSchedules(key, version, scheduleStart, scheduleEnd) }
         }
         val moisturesDeferred = async {
-            runCatching { api.getMoistures(key, version, moistureStart, moistureEnd) }.getOrNull()
+            runCatching { api.getMoistures(key, version, moistureStart, moistureEnd) }
         }
 
         val infoRes = infoDeferred.await()
         val device = infoRes.data?.device
             ?: throw NetroException("Netro API returned no device details.")
 
-        val schedulesRes = schedulesDeferred.await()
-        val moisturesRes = moisturesDeferred.await()
+        val schedulesResult = schedulesDeferred.await()
+        val moisturesResult = moisturesDeferred.await()
+
+        val schedulesRes = schedulesResult.getOrNull()
+        val moisturesRes = moisturesResult.getOrNull()
 
         val latestMeta = listOfNotNull(infoRes.meta, schedulesRes?.meta, moisturesRes?.meta)
             .minByOrNull { it.tokenRemaining }
@@ -62,7 +65,9 @@ class NetroRepository(
             device = device,
             schedules = schedulesRes?.data?.schedules.orEmpty(),
             moistures = moisturesRes?.data?.moistures.orEmpty(),
-            meta = latestMeta
+            meta = latestMeta,
+            schedulesError = schedulesResult.exceptionOrNull()?.message,
+            moisturesError = moisturesResult.exceptionOrNull()?.message
         )
     }
 

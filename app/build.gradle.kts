@@ -16,8 +16,21 @@ val localProps = Properties().apply {
     load(localPropsText.reader())
   }
 }
-val defaultNetroKey = (localProps.getProperty("netro.defaultKey") ?: "").replace("\"", "\\\"")
-val defaultNetroApiVersion = (localProps.getProperty("netro.defaultApiVersion") ?: "V1").replace("\"", "\\\"")
+
+fun secretProp(envName: String, propName: String, default: String = ""): String =
+  (System.getenv(envName) ?: localProps.getProperty(propName) ?: default).trim()
+
+val defaultNetroKey = secretProp("NETRO_DEFAULT_KEY", "netro.defaultKey").replace("\"", "\\\"")
+val defaultNetroApiVersion = secretProp("NETRO_DEFAULT_API_VERSION", "netro.defaultApiVersion", "V1").replace("\"", "\\\"")
+
+val signingStoreFilePath = secretProp("SIGNING_STORE_FILE", "signing.storeFile")
+val signingStorePassword = secretProp("SIGNING_STORE_PASSWORD", "signing.storePassword")
+val signingKeyAlias = secretProp("SIGNING_KEY_ALIAS", "signing.keyAlias")
+val signingKeyPassword = secretProp("SIGNING_KEY_PASSWORD", "signing.keyPassword")
+val hasReleaseSigning = signingStoreFilePath.isNotEmpty() &&
+  signingStorePassword.isNotEmpty() &&
+  signingKeyAlias.isNotEmpty() &&
+  signingKeyPassword.isNotEmpty()
 
 android {
   namespace = "com.netroretic.app"
@@ -26,17 +39,32 @@ android {
     applicationId = "com.netroretic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = 2
+    versionName = "1.1.0"
 
     buildConfigField("String", "DEFAULT_NETRO_KEY", "\"$defaultNetroKey\"")
     buildConfigField("String", "DEFAULT_NETRO_API_VERSION", "\"$defaultNetroApiVersion\"")
+    buildConfigField("String", "GITHUB_REPO", "\"baref00t-au/netro-retic-android\"")
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(signingStoreFilePath)
+        storePassword = signingStorePassword
+        keyAlias = signingKeyAlias
+        keyPassword = signingKeyPassword
+      }
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
   compileOptions {

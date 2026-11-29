@@ -19,7 +19,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -31,6 +35,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,8 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.ui.NetroUiState
@@ -49,6 +54,7 @@ import com.netroretic.app.ui.theme.EmeraldPrimary
 import com.netroretic.app.ui.theme.HydroSecondary
 import com.netroretic.app.ui.theme.OnlineGreen
 import com.netroretic.app.ui.theme.StandbyAmber
+import com.netroretic.app.ui.theme.StopRed
 import com.netroretic.app.ui.theme.WateringBlue
 import com.netroretic.app.ui.util.NetroTimeUtils
 
@@ -56,7 +62,9 @@ import com.netroretic.app.ui.util.NetroTimeUtils
 @Composable
 fun SchedulesScreen(
     uiState: NetroUiState,
-    onOpenRainDelay: () -> Unit
+    onOpenRainDelay: () -> Unit,
+    onResumeController: () -> Unit,
+    onRetry: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Upcoming, 1 = History
     var selectedZoneFilter by remember { mutableStateOf<Int?>(null) }
@@ -69,6 +77,7 @@ fun SchedulesScreen(
         filtered.groupBy { it.localDate }
     }
     val zones = uiState.device?.zones.orEmpty()
+    val isStandby = uiState.device?.isStandby == true
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -94,6 +103,31 @@ fun SchedulesScreen(
                     Icon(Icons.Rounded.Umbrella, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Rain Delay")
+                }
+            }
+        }
+
+        if (uiState.schedulesError != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = StopRed.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = StopRed)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = uiState.schedulesError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StopRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onRetry) { Text("Retry") }
+                    }
                 }
             }
         }
@@ -147,24 +181,58 @@ fun SchedulesScreen(
                             .fillMaxWidth()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = if (selectedTab == 0) "No upcoming schedules" else "No recent history",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Pull down to refresh from your Netro Sprite.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (selectedTab == 0 && isStandby) {
+                            Icon(
+                                imageVector = Icons.Rounded.PauseCircle,
+                                contentDescription = null,
+                                tint = StandbyAmber,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = "Controller is in Standby",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Netro clears and pauses upcoming watering schedules while your Sprite is in Standby. Resume the controller to bring upcoming runs back.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = onResumeController,
+                                enabled = !uiState.isActionInProgress,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Resume Controller")
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = if (selectedTab == 0) "No upcoming schedules" else "No recent history",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (selectedTab == 0) {
+                                    "No scheduled runs found in the next 30 days. Check if a Rain Delay is active or pull down to refresh."
+                                } else {
+                                    "No completed runs in the last 14 days."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
