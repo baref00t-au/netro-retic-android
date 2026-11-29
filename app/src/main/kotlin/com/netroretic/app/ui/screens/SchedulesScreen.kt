@@ -107,7 +107,8 @@ fun SchedulesScreen(
             }
         }
 
-        if (uiState.schedulesError != null) {
+        val schedulesError = uiState.schedulesError
+        if (schedulesError != null) {
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -121,7 +122,7 @@ fun SchedulesScreen(
                         Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = StopRed)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = uiState.schedulesError,
+                            text = schedulesError,
                             style = MaterialTheme.typography.bodySmall,
                             color = StopRed,
                             modifier = Modifier.weight(1f)
