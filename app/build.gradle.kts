@@ -39,8 +39,8 @@ android {
     applicationId = "com.netroretic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.2.0"
+    versionCode = 5
+    versionName = "1.2.1"
 
     buildConfigField("String", "DEFAULT_NETRO_KEY", "\"$defaultNetroKey\"")
     buildConfigField("String", "DEFAULT_NETRO_API_VERSION", "\"$defaultNetroApiVersion\"")
@@ -54,6 +54,8 @@ android {
         storePassword = signingStorePassword
         keyAlias = signingKeyAlias
         keyPassword = signingKeyPassword
+        enableV2Signing = true
+        enableV3Signing = true
       }
     }
   }
