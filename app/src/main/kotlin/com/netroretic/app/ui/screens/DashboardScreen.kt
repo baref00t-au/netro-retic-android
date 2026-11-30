@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.netroretic.app.BuildConfig
 import com.netroretic.app.data.model.NetroDevice
 import com.netroretic.app.data.model.NetroMeta
 import com.netroretic.app.data.model.NetroSchedule
@@ -212,7 +213,22 @@ fun DashboardScreen(
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item {
+            val syncedText = uiState.snapshot?.let { snap ->
+                val instant = java.time.Instant.ofEpochMilli(snap.fetchedAtMillis)
+                val local = instant.atZone(java.time.ZoneId.systemDefault())
+                val hhmm = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(local)
+                if (uiState.isShowingCachedData) "Cached ($hhmm) · syncing..." else "Synced at $hhmm"
+            } ?: ""
+            Text(
+                text = "Netro Retic v${BuildConfig.VERSION_NAME}" + if (syncedText.isNotEmpty()) " · $syncedText" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 16.dp)
+            )
+        }
     }
 }
 
