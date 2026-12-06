@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +69,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netroretic.app.R
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
 import com.netroretic.app.notification.WateringNotificationManager
+import com.netroretic.app.ui.screens.AdvisorBottomSheet
 import com.netroretic.app.ui.screens.AppUpdateDialog
 import com.netroretic.app.ui.screens.ConfirmPresetDialog
 import com.netroretic.app.ui.screens.ConfirmQuickRunDialog
@@ -103,6 +108,18 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Auto-sync live watering status whenever the app returns to the foreground
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -120,6 +137,7 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showControllerMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAdvisor by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showRainDelay by remember { mutableStateOf(false) }
     var showWeatherReport by remember { mutableStateOf(false) }
@@ -299,6 +317,11 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                                 },
                                 onOpenUpdateDialog = { showUpdateDialog = true },
                                 onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
+                                onOpenAdvisor = {
+                                    viewModel.refreshAdvisor(forceForecast = false)
+                                    showAdvisor = true
+                                },
+                                onSyncTodayRain = { viewModel.syncTodayRainToNetro() },
                                 onRefresh = { viewModel.refresh(isInitial = false) }
                             )
                             AppTab.ZONES -> ZonesScreen(
@@ -383,12 +406,14 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             zones = uiState.device?.zones.orEmpty(),
             zoneNameResolver = { uiState.zoneDisplayName(it) },
             onDismiss = { showMultiZoneSheet = false },
-            onRunNow = { zoneIds, mins ->
+            onRunNow = { zoneDurationsOrdered ->
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 ensureNotificationPermissionIfNeeded()
-                viewModel.startWatering(zoneIds, mins)
+                viewModel.startPerZoneWatering(zoneDurationsOrdered)
             },
-            onSavePreset = { name, zoneIds, mins -> viewModel.savePreset(name, zoneIds, mins) }
+            onSavePreset = { name, zoneIds, mins, durMap ->
+                viewModel.savePreset(name, zoneIds, mins, durMap)
+            }
         )
     }
 
@@ -418,8 +443,11 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
             zoneIth = zone.ith,
             currentName = uiState.settings.customZoneNames[zone.ith].orEmpty(),
             currentIcon = uiState.zoneIcon(zone.ith),
+            currentFlowRateLpm = uiState.settings.zoneFlowRatesLpm[zone.ith],
             onDismiss = { customizeZoneTarget = null },
-            onSave = { newName, newIcon -> viewModel.saveZoneCustomization(zone.ith, newName, newIcon) }
+            onSave = { newName, newIcon, flowRate ->
+                viewModel.saveZoneCustomization(zone.ith, newName, newIcon, flowRate)
+            }
         )
     }
 
@@ -468,10 +496,32 @@ fun NetroReticApp(viewModel: NetroViewModel = viewModel()) {
                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             },
+            onWaterCostChange = { cost -> viewModel.setWaterCostPerKl(cost) },
+            onSaveGeminiKey = { key -> viewModel.setGeminiApiKey(key) },
+            onWaDigitChange = { digit -> viewModel.setWaHouseLastDigit(digit) },
             onDeletePreset = { id -> viewModel.deletePreset(id) },
             onResetZoneNames = { viewModel.clearCustomZoneNames() },
             onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
             onOpenUpdateDialog = { showUpdateDialog = true }
+        )
+    }
+
+    if (showAdvisor) {
+        AdvisorBottomSheet(
+            advisorUi = uiState.advisorUi,
+            hasGeminiKey = uiState.settings.geminiApiKey.isNotBlank(),
+            isActionBusy = uiState.isActionInProgress,
+            onDismiss = { showAdvisor = false },
+            onRefreshForecast = { viewModel.refreshAdvisor(forceForecast = true) },
+            onGenerateAiBriefing = { viewModel.generateGeminiBriefing() },
+            onRunRecommended = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermissionIfNeeded()
+                viewModel.runRecommendedPlan()
+            },
+            onSaveAsPreset = { viewModel.saveRecommendedAsPreset() },
+            onApplyRainDelay = { days -> viewModel.setRainDelay(days) },
+            onSyncTodayRain = { viewModel.syncTodayRainToNetro() }
         )
     }
 

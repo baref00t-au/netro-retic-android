@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
@@ -57,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -184,13 +186,26 @@ fun MultiZonePresetSheet(
     zones: List<NetroZone>,
     zoneNameResolver: (Int) -> String,
     onDismiss: () -> Unit,
-    onRunNow: (zoneIds: List<Int>, durationMinutes: Int) -> Unit,
-    onSavePreset: (name: String, zoneIds: List<Int>, durationMinutes: Int) -> Unit
+    onRunNow: (zoneDurationsOrdered: List<Pair<Int, Int>>) -> Unit,
+    onSavePreset: (name: String, zoneIds: List<Int>, durationMinutes: Int, zoneDurations: Map<Int, Int>) -> Unit
 ) {
     val selected = remember { mutableStateListOf<Int>().apply { addAll(zones.filter { it.enabled }.map { it.ith }) } }
     var duration by remember { mutableIntStateOf(10) }
+    var customPerZone by remember { mutableStateOf(false) }
+    val perZoneDurations = remember {
+        mutableStateMapOf<Int, Int>().apply {
+            zones.forEach { put(it.ith, 10) }
+        }
+    }
     var presetName by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val sortedSelected = selected.sorted()
+    val totalMinutes = if (customPerZone) {
+        sortedSelected.sumOf { (perZoneDurations[it] ?: duration).coerceIn(1, 60) }
+    } else {
+        sortedSelected.size * duration
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -224,29 +239,107 @@ fun MultiZonePresetSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Minutes per zone", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "$duration min (${selected.size * duration}m total)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Slider(
-                value = duration.toFloat(),
-                onValueChange = { duration = it.roundToInt().coerceIn(1, 60) },
-                valueRange = 1f..60f
+            SettingSwitchRow(
+                title = "Different duration per zone",
+                subtitle = "Set individual minutes for each selected zone",
+                checked = customPerZone,
+                onCheckedChange = { enabled ->
+                    if (enabled) {
+                        sortedSelected.forEach { z ->
+                            if (!perZoneDurations.containsKey(z)) perZoneDurations[z] = duration
+                        }
+                    }
+                    customPerZone = enabled
+                }
             )
+
+            if (!customPerZone) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Minutes per zone", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "$duration min (${totalMinutes}m total)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = duration.toFloat(),
+                    onValueChange = {
+                        duration = it.roundToInt().coerceIn(1, 60)
+                        sortedSelected.forEach { z -> perZoneDurations[z] = duration }
+                    },
+                    valueRange = 1f..60f
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Per-zone runtimes", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "${totalMinutes}m total",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sortedSelected.forEach { zIth ->
+                        val mins = perZoneDurations[zIth] ?: duration
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Z$zIth · ${zoneNameResolver(zIth)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { perZoneDurations[zIth] = (mins - 1).coerceAtLeast(1) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease")
+                                    }
+                                    Text(
+                                        text = "${mins}m",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { perZoneDurations[zIth] = (mins + 1).coerceAtMost(60) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Increase")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = presetName,
                 onValueChange = { presetName = it },
                 label = { Text("Preset name (optional, to save)") },
-                placeholder = { Text("e.g., Front & Back Lawns") },
+                placeholder = { Text("e.g., Summer Lawn & Veggies") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -257,14 +350,18 @@ fun MultiZonePresetSheet(
             ) {
                 OutlinedButton(
                     onClick = {
+                        val durMap = if (customPerZone) {
+                            sortedSelected.associateWith { (perZoneDurations[it] ?: duration).coerceIn(1, 60) }
+                        } else emptyMap()
                         onSavePreset(
-                            presetName.ifBlank { "Zones ${selected.sorted().joinToString(",")}" },
-                            selected.sorted(),
-                            duration
+                            presetName.ifBlank { "Zones ${sortedSelected.joinToString(",")}" },
+                            sortedSelected,
+                            duration,
+                            durMap
                         )
                         onDismiss()
                     },
-                    enabled = selected.isNotEmpty(),
+                    enabled = sortedSelected.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -274,10 +371,13 @@ fun MultiZonePresetSheet(
                 }
                 Button(
                     onClick = {
-                        onRunNow(selected.sorted(), duration)
+                        val ordered = sortedSelected.map { z ->
+                            z to if (customPerZone) (perZoneDurations[z] ?: duration).coerceIn(1, 60) else duration
+                        }
+                        onRunNow(ordered)
                         onDismiss()
                     },
-                    enabled = selected.isNotEmpty(),
+                    enabled = sortedSelected.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -591,11 +691,15 @@ fun CustomizeZoneDialog(
     zoneIth: Int,
     currentName: String,
     currentIcon: ZoneIconType,
+    currentFlowRateLpm: Double?,
     onDismiss: () -> Unit,
-    onSave: (String, ZoneIconType) -> Unit
+    onSave: (String, ZoneIconType, Double?) -> Unit
 ) {
     var name by remember { mutableStateOf(currentName) }
     var selectedIcon by remember { mutableStateOf(currentIcon) }
+    var flowRateText by remember {
+        mutableStateOf(currentFlowRateLpm?.let { String.format(Locale.US, "%.1f", it) } ?: "")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -610,6 +714,15 @@ fun CustomizeZoneDialog(
                     onValueChange = { name = it },
                     label = { Text("Friendly name (saved on phone)") },
                     placeholder = { Text("e.g., Front Lawn") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = flowRateText,
+                    onValueChange = { flowRateText = it },
+                    label = { Text("Est. flow rate (L/min, optional)") },
+                    placeholder = { Text("Default: 12.0 L/min") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -634,7 +747,7 @@ fun CustomizeZoneDialog(
                     }
                 }
                 Text(
-                    text = "Leave name blank to revert to Netro's default zone name.",
+                    text = "Leave name blank for Netro's default; flow rate improves litre & water cost estimates.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -642,7 +755,7 @@ fun CustomizeZoneDialog(
         },
         confirmButton = {
             Button(onClick = {
-                onSave(name, selectedIcon)
+                onSave(name, selectedIcon, flowRateText.toDoubleOrNull())
                 onDismiss()
             }) {
                 Text("Save")
@@ -688,14 +801,14 @@ fun ConfirmPresetDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val zoneLabels = preset.zoneIds.joinToString("\n") { "• Z$it: ${zoneNameResolver(it)} (${preset.durationMinutes} min)" }
+    val zoneLabels = preset.zoneIds.joinToString("\n") { "• Z$it: ${zoneNameResolver(it)} (${preset.durationFor(it)} min)" }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Run \"${preset.name}\"?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "This will water ${preset.zoneIds.size} zones sequentially (${preset.zoneIds.size * preset.durationMinutes} min total):",
+                    text = "This will water ${preset.zoneIds.size} zones sequentially (${preset.totalMinutes} min total):",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
@@ -734,6 +847,9 @@ fun SettingsBottomSheet(
     onThemeChange: (AppThemeMode) -> Unit,
     onConfirmQuickRunChange: (Boolean) -> Unit,
     onNotificationsChange: (Boolean) -> Unit,
+    onWaterCostChange: (Double) -> Unit,
+    onSaveGeminiKey: (String) -> Unit,
+    onWaDigitChange: (Int?) -> Unit,
     onDeletePreset: (String) -> Unit,
     onResetZoneNames: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -745,6 +861,14 @@ fun SettingsBottomSheet(
     var apiVersion by remember(active.id, active.apiVersion) { mutableStateOf(active.apiVersion) }
     var demoMode by remember(uiState.settings.demoMode) { mutableStateOf(uiState.settings.demoMode) }
     var showKey by remember { mutableStateOf(false) }
+
+    var waterCostText by remember(uiState.settings.waterCostPerKl) {
+        mutableStateOf(String.format(Locale.US, "%.2f", uiState.settings.waterCostPerKl))
+    }
+    var geminiKeyText by remember(uiState.settings.geminiApiKey) {
+        mutableStateOf(uiState.settings.geminiApiKey)
+    }
+    var showGeminiKey by remember { mutableStateOf(false) }
 
     var showAddController by remember { mutableStateOf(false) }
     var newCtrlLabel by remember { mutableStateOf("") }
@@ -1071,6 +1195,83 @@ fun SettingsBottomSheet(
                 onCheckedChange = { demoMode = it }
             )
 
+            HorizontalDivider()
+
+            // --- Smart Advisor, WA Roster & Water Cost ---
+            Text("Smart Advisor & Water Cost", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = waterCostText,
+                    onValueChange = { waterCostText = it },
+                    label = { Text("Water rate ($ / kL)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { waterCostText.toDoubleOrNull()?.let { onWaterCostChange(it) } },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Save")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "WA Waterwise roster — last digit of street number (optional)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = uiState.settings.waHouseLastDigit == null,
+                        onClick = { onWaDigitChange(null) },
+                        label = { Text("Off") }
+                    )
+                    (0..9).forEach { digit ->
+                        FilterChip(
+                            selected = uiState.settings.waHouseLastDigit == digit,
+                            onClick = { onWaDigitChange(digit) },
+                            label = { Text("$digit") }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = geminiKeyText,
+                    onValueChange = { geminiKeyText = it },
+                    label = { Text("Gemini API Key (optional AI briefing)") },
+                    singleLine = true,
+                    visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                            Icon(
+                                imageVector = if (showGeminiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { onSaveGeminiKey(geminiKeyText) },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Save")
+                }
+            }
+
             uiState.meta?.let { meta ->
                 HorizontalDivider()
                 Text("API Quota & Diagnostics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -1093,7 +1294,7 @@ fun SettingsBottomSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                "Zones ${preset.zoneIds.joinToString(", ")} · ${preset.durationMinutes}m",
+                                "Zones ${preset.zoneIds.joinToString(", ")} · ${preset.totalMinutes}m total",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -62,6 +62,8 @@ import com.netroretic.app.ui.theme.WateringBlue
 import com.netroretic.app.ui.util.NetroTimeUtils
 import com.netroretic.app.ui.util.WateringAnalyticsCalculator
 import com.netroretic.app.ui.util.ZoneIconMapper
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,8 +77,18 @@ fun SchedulesScreen(
     var selectedZoneFilter by remember { mutableStateOf<Int?>(null) }
     var analyticsWindowDays by remember { mutableIntStateOf(7) }
 
-    val analytics = remember(uiState.schedules, analyticsWindowDays) {
-        WateringAnalyticsCalculator.compute(uiState.schedules, analyticsWindowDays)
+    val analytics = remember(
+        uiState.schedules,
+        analyticsWindowDays,
+        uiState.settings.zoneFlowRatesLpm,
+        uiState.settings.waterCostPerKl
+    ) {
+        WateringAnalyticsCalculator.compute(
+            schedules = uiState.schedules,
+            windowDays = analyticsWindowDays,
+            flowRateByZoneLpm = uiState.settings.zoneFlowRatesLpm,
+            waterCostPerKl = uiState.settings.waterCostPerKl
+        )
     }
 
     val baseList = if (selectedTab == 0) uiState.upcomingSchedules else uiState.historySchedules
@@ -344,21 +356,30 @@ private fun WateringAnalyticsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                val volumeLabel = if (analytics.totalLitres >= 1000.0) {
+                    String.format(Locale.US, "%.2f kL", analytics.totalLitres / 1000.0)
+                } else {
+                    "${analytics.totalLitres.roundToInt()} L"
+                }
+                val costLabel = String.format(Locale.US, "$%.2f", analytics.estimatedCost)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${analytics.totalMinutes} min total · ${analytics.totalRuns} runs",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Auto ${analytics.scheduledMinutes}m · Manual ${analytics.manualMinutes}m",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text(
+                            text = "${analytics.totalMinutes} min · ${analytics.totalRuns} runs",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Est. $volumeLabel · ~$costLabel (Auto ${analytics.scheduledMinutes}m · Manual ${analytics.manualMinutes}m)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 val maxMins = (analytics.perZone.maxOfOrNull { it.totalMinutes } ?: 1L).coerceAtLeast(1L)
@@ -385,7 +406,7 @@ private fun WateringAnalyticsCard(
                                     )
                                 }
                                 Text(
-                                    text = "${stat.totalMinutes}m (${stat.runCount}×)",
+                                    text = "${stat.totalMinutes}m · ~${stat.estimatedLitres.roundToInt()} L (${stat.runCount}×)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -203,8 +203,14 @@ data class QuickPreset(
     val id: String,
     val name: String,
     val zoneIds: List<Int>,
-    val durationMinutes: Int
-)
+    val durationMinutes: Int,
+    val zoneDurations: Map<Int, Int> = emptyMap()
+) {
+    fun durationFor(zoneIth: Int): Int = (zoneDurations[zoneIth] ?: durationMinutes).coerceIn(1, 180)
+    val totalMinutes: Int get() = zoneIds.sumOf { durationFor(it) }
+    val hasPerZoneDurations: Boolean
+        get() = zoneDurations.isNotEmpty() && zoneIds.map { durationFor(it) }.distinct().size > 1
+}
 
 @Serializable
 data class ControllerProfile(
@@ -260,7 +266,8 @@ data class ZoneRuntimeStat(
     val totalMinutes: Long,
     val runCount: Int,
     val manualMinutes: Long,
-    val scheduledMinutes: Long
+    val scheduledMinutes: Long,
+    val estimatedLitres: Double = 0.0
 )
 
 data class WateringAnalytics(
@@ -269,5 +276,7 @@ data class WateringAnalytics(
     val totalRuns: Int,
     val manualMinutes: Long,
     val scheduledMinutes: Long,
+    val totalLitres: Double = 0.0,
+    val estimatedCost: Double = 0.0,
     val perZone: List<ZoneRuntimeStat>
 )

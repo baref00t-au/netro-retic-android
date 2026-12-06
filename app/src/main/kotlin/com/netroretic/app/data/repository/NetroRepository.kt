@@ -131,6 +131,45 @@ class NetroRepository(
             .meta
     }
 
+    /**
+     * Runs a sequential per-zone plan where each zone can have its own duration.
+     * Uses a single API call if all durations match; otherwise chains delay offsets.
+     */
+    suspend fun startPerZoneWatering(
+        settings: UserSettings,
+        zoneDurationsOrdered: List<Pair<Int, Int>>,
+        initialDelayMinutes: Int = 0
+    ): NetroMeta? {
+        if (zoneDurationsOrdered.isEmpty()) return null
+        val key = requireKey(settings)
+        val api = apiFor(settings.demoMode)
+        val distinctDurations = zoneDurationsOrdered.map { it.second }.distinct()
+        if (distinctDurations.size == 1) {
+            return api.startWatering(
+                key = key,
+                version = settings.apiVersion,
+                zones = zoneDurationsOrdered.map { it.first },
+                durationMinutes = distinctDurations.first(),
+                delayMinutes = initialDelayMinutes
+            ).meta
+        }
+
+        var cumulativeDelay = initialDelayMinutes
+        var lastMeta: NetroMeta? = null
+        zoneDurationsOrdered.forEach { (zoneIth, mins) ->
+            val res = api.startWatering(
+                key = key,
+                version = settings.apiVersion,
+                zones = listOf(zoneIth),
+                durationMinutes = mins,
+                delayMinutes = cumulativeDelay
+            )
+            lastMeta = res.meta
+            cumulativeDelay += mins
+        }
+        return lastMeta
+    }
+
     suspend fun stopWatering(settings: UserSettings): NetroMeta? {
         val key = requireKey(settings)
         return apiFor(settings.demoMode)

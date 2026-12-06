@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.netroretic.app.BuildConfig
@@ -38,6 +40,11 @@ data class UserSettings(
     val weatherLocation: WeatherLocation = WeatherLocation(),
     val customZoneNames: Map<Int, String> = emptyMap(),
     val zoneIcons: Map<Int, ZoneIconType> = emptyMap(),
+    val zoneFlowRatesLpm: Map<Int, Double> = emptyMap(),
+    val waterCostPerKl: Double = 2.90,
+    val geminiApiKey: String = "",
+    val waHouseLastDigit: Int? = null,
+    val lastRainSyncedDate: String = "",
     val presets: List<QuickPreset> = defaultPresets()
 ) {
     val activeController: ControllerProfile
@@ -60,7 +67,14 @@ data class UserSettings(
 
     fun zoneIcon(ith: Int): ZoneIconType = zoneIcons[ith] ?: ZoneIconType.SPRINKLER
 
+    /**
+     * Flow rate in Litres/minute for a zone (defaults to typical 12 L/min residential zone).
+     */
+    fun flowRateLpm(ith: Int): Double = zoneFlowRatesLpm[ith] ?: DEFAULT_ZONE_FLOW_LPM
+
     companion object {
+        const val DEFAULT_ZONE_FLOW_LPM = 12.0
+
         fun defaultControllers(): List<ControllerProfile> = listOf(
             ControllerProfile(
                 id = "default_controller",
@@ -98,7 +112,6 @@ class NetroPreferences(
     private val json: Json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 ) {
     private object Keys {
-        // Legacy single-controller keys kept for smooth v1.1 -> v1.2 migration
         val API_KEY = stringPreferencesKey("api_key")
         val API_VERSION = stringPreferencesKey("api_version")
 
@@ -112,6 +125,11 @@ class NetroPreferences(
         val WEATHER_LOCATION = stringPreferencesKey("weather_location_json")
         val CUSTOM_ZONE_NAMES = stringPreferencesKey("custom_zone_names_json")
         val ZONE_ICONS = stringPreferencesKey("zone_icons_json")
+        val ZONE_FLOW_RATES = stringPreferencesKey("zone_flow_rates_json")
+        val WATER_COST_PER_KL = doublePreferencesKey("water_cost_per_kl")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val WA_HOUSE_LAST_DIGIT = intPreferencesKey("wa_house_last_digit")
+        val LAST_RAIN_SYNCED_DATE = stringPreferencesKey("last_rain_synced_date")
         val PRESETS = stringPreferencesKey("presets_json")
         val CACHED_SNAPSHOT = stringPreferencesKey("cached_snapshot_json")
         val CACHED_SNAPSHOT_OWNER = stringPreferencesKey("cached_snapshot_owner")
@@ -119,6 +137,7 @@ class NetroPreferences(
 
     private val zoneNameMapSerializer = MapSerializer(Int.serializer(), String.serializer())
     private val zoneIconMapSerializer = MapSerializer(Int.serializer(), ZoneIconType.serializer())
+    private val zoneFlowMapSerializer = MapSerializer(Int.serializer(), Double.serializer())
     private val presetListSerializer = ListSerializer(QuickPreset.serializer())
     private val controllerListSerializer = ListSerializer(ControllerProfile.serializer())
     private val whispererListSerializer = ListSerializer(WhispererProfile.serializer())
@@ -167,6 +186,15 @@ class NetroPreferences(
             runCatching { json.decodeFromString(zoneIconMapSerializer, raw) }.getOrNull()
         } ?: emptyMap()
 
+        val zoneFlows = prefs[Keys.ZONE_FLOW_RATES]?.let { raw ->
+            runCatching { json.decodeFromString(zoneFlowMapSerializer, raw) }.getOrNull()
+        } ?: emptyMap()
+
+        val waterCostPerKl = prefs[Keys.WATER_COST_PER_KL] ?: 2.90
+        val geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: ""
+        val waDigit = prefs[Keys.WA_HOUSE_LAST_DIGIT]?.takeIf { it in 0..9 }
+        val lastRainSynced = prefs[Keys.LAST_RAIN_SYNCED_DATE] ?: ""
+
         val presets = prefs[Keys.PRESETS]?.let { raw ->
             runCatching { json.decodeFromString(presetListSerializer, raw) }.getOrNull()
         } ?: UserSettings.defaultPresets()
@@ -182,6 +210,11 @@ class NetroPreferences(
             weatherLocation = weatherLocation,
             customZoneNames = zoneNames,
             zoneIcons = zoneIcons,
+            zoneFlowRatesLpm = zoneFlows,
+            waterCostPerKl = waterCostPerKl,
+            geminiApiKey = geminiApiKey,
+            waHouseLastDigit = waDigit,
+            lastRainSyncedDate = lastRainSynced,
             presets = presets
         )
     }
@@ -290,27 +323,19 @@ class NetroPreferences(
     }
 
     suspend fun setDemoMode(enabled: Boolean) {
-        context.netroDataStore.edit { prefs ->
-            prefs[Keys.DEMO_MODE] = enabled
-        }
+        context.netroDataStore.edit { prefs -> prefs[Keys.DEMO_MODE] = enabled }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
-        context.netroDataStore.edit { prefs ->
-            prefs[Keys.THEME_MODE] = mode.name
-        }
+        context.netroDataStore.edit { prefs -> prefs[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setConfirmQuickRun(enabled: Boolean) {
-        context.netroDataStore.edit { prefs ->
-            prefs[Keys.CONFIRM_QUICK_RUN] = enabled
-        }
+        context.netroDataStore.edit { prefs -> prefs[Keys.CONFIRM_QUICK_RUN] = enabled }
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
-        context.netroDataStore.edit { prefs ->
-            prefs[Keys.NOTIFICATIONS_ENABLED] = enabled
-        }
+        context.netroDataStore.edit { prefs -> prefs[Keys.NOTIFICATIONS_ENABLED] = enabled }
     }
 
     suspend fun setWeatherLocation(location: WeatherLocation) {
@@ -319,7 +344,40 @@ class NetroPreferences(
         }
     }
 
-    suspend fun setZoneCustomization(ith: Int, customName: String, icon: ZoneIconType) {
+    suspend fun setWaterCostPerKl(cost: Double) {
+        context.netroDataStore.edit { prefs ->
+            prefs[Keys.WATER_COST_PER_KL] = cost.coerceIn(0.0, 50.0)
+        }
+    }
+
+    suspend fun setGeminiApiKey(key: String) {
+        context.netroDataStore.edit { prefs ->
+            prefs[Keys.GEMINI_API_KEY] = key.trim()
+        }
+    }
+
+    suspend fun setWaHouseLastDigit(digit: Int?) {
+        context.netroDataStore.edit { prefs ->
+            if (digit == null || digit !in 0..9) {
+                prefs.remove(Keys.WA_HOUSE_LAST_DIGIT)
+            } else {
+                prefs[Keys.WA_HOUSE_LAST_DIGIT] = digit
+            }
+        }
+    }
+
+    suspend fun markRainSynced(isoDate: String) {
+        context.netroDataStore.edit { prefs ->
+            prefs[Keys.LAST_RAIN_SYNCED_DATE] = isoDate
+        }
+    }
+
+    suspend fun setZoneCustomization(
+        ith: Int,
+        customName: String,
+        icon: ZoneIconType,
+        flowRateLpm: Double?
+    ) {
         context.netroDataStore.edit { prefs ->
             val names = prefs[Keys.CUSTOM_ZONE_NAMES]?.let {
                 runCatching { json.decodeFromString(zoneNameMapSerializer, it) }.getOrNull()
@@ -333,6 +391,16 @@ class NetroPreferences(
             }?.toMutableMap() ?: mutableMapOf()
             icons[ith] = icon
             prefs[Keys.ZONE_ICONS] = json.encodeToString(zoneIconMapSerializer, icons)
+
+            val flows = prefs[Keys.ZONE_FLOW_RATES]?.let {
+                runCatching { json.decodeFromString(zoneFlowMapSerializer, it) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            if (flowRateLpm == null || flowRateLpm <= 0.0) {
+                flows.remove(ith)
+            } else {
+                flows[ith] = flowRateLpm.coerceIn(0.5, 200.0)
+            }
+            prefs[Keys.ZONE_FLOW_RATES] = json.encodeToString(zoneFlowMapSerializer, flows)
         }
     }
 
@@ -340,6 +408,7 @@ class NetroPreferences(
         context.netroDataStore.edit { prefs ->
             prefs.remove(Keys.CUSTOM_ZONE_NAMES)
             prefs.remove(Keys.ZONE_ICONS)
+            prefs.remove(Keys.ZONE_FLOW_RATES)
         }
     }
 

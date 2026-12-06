@@ -7,16 +7,17 @@ A clean, fast native Android app (Kotlin + Jetpack Compose + Material 3) for man
 - **Home Dashboard & Android Widget**
   - Live controller status card (`ONLINE`, `WATERING`, `STANDBY`, `OFFLINE`), firmware info, last-active timestamp, and daily API token budget (`token_remaining / token_limit`).
   - **Instant Startup Cache** — renders your last snapshot immediately on launch while refreshing in the background.
-  - **Live Active Watering Card & Notification** with a 1-second local countdown timer, progress bar, source badge (`MANUAL`, `FIX`, `SMART`), a prominent **Stop All Watering** button, and an ongoing Android notification with a quick **Stop** button right in the shade.
+  - **Live Active Watering Card, Auto-Sync & Quick Settings Tile** — Appears instantly on manual start (with optimistic countdown + cloud confirmation), auto-syncs on app resume and scheduled start times, shows an ongoing notification with a shade **Stop** button, and includes an Android **Quick Settings Tile** for 1-tap Stop All from your pull-down shade.
+  - **AI / Temperature Watering Advisor** — Uses Open-Meteo's free 7-day forecast (temperatures, **FAO-56 ET₀** evapotranspiration, wind, rainfall, sunrise) + live zone moisture + plant types to recommend optimal watering windows, per-zone minutes/frequency, rain delays, and optional **Gemini AI** briefings — plus a 1-tap **Sync Local Rain** banner when ≥ 2 mm of rain is detected.
   - **Home-Screen Widget** (`4×2` resizable) displaying live Sprite status, next scheduled run, **Refresh**, and **Stop All**.
   - One-tap **Standby / Resume** toggle, **Rain Delay** (skip 1–14 days), and **1-Tap Local Weather Sync** powered by Open-Meteo (zero API key required, with suburb/city search).
-  - **Quick Presets** strip with safety confirmation before starting multi-zone runs, plus **Next Scheduled Run** and a 6-zone overview grid.
+  - **Quick Presets with Per-Zone Durations** — Run and save multi-zone routines with individual durations per zone (e.g., *Lawn 12m, Veggies 6m, Trees 15m*) with safety confirmation.
 - **Zones**
   - Quick `5m` and `10m` manual runs per zone (with optional pocket-tap confirmation & haptic feedback), or a custom duration (`1–60m`) + start delay sheet.
-  - **Multi-Zone Run & Preset Builder** to run multiple zones sequentially or save reusable quick presets.
-  - **Custom Local Zone Names & Icons** — assign friendly labels and icons (*Lawn*, *Garden Bed*, *Veggies*, *Trees*, *Verge*, *Pots*, *Drip*) stored locally via DataStore.
+  - **Multi-Zone Run & Preset Builder** supporting shared or per-zone custom durations.
+  - **Custom Local Zone Names, Icons & Flow Rates (L/min)** — assign friendly labels, icons (*Lawn*, *Garden Bed*, *Veggies*, *Trees*, *Verge*, *Pots*, *Drip*), and flow rates stored locally via DataStore.
 - **Schedule & Watering Analytics**
-  - **7-day / 14-day Watering Runtime Analytics** card showing total minutes watered, Auto vs. Manual breakdown, and per-zone horizontal proportion bars.
+  - **7-day / 14-day Watering Runtime, Litres & Cost Analytics** card showing total minutes, estimated Litres/kL & water cost (`$/kL`), Auto vs. Manual breakdown, and per-zone horizontal proportion bars.
   - Date-grouped **Upcoming** and **History** views with zone filter chips, Standby explanation with 1-tap Resume, and quick Rain Delay access.
 - **Moisture, Weather & Whisperer Sensors**
   - Live **Netro Whisperer** soil sensor cards (`sensor_data.json`: moisture %, temperature °C, sunlight klux, battery %).

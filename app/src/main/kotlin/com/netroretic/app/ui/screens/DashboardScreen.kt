@@ -21,10 +21,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -57,12 +59,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.netroretic.app.BuildConfig
+import com.netroretic.app.data.advisor.WateringAdvisorPlan
 import com.netroretic.app.data.model.NetroDevice
 import com.netroretic.app.data.model.NetroMeta
 import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.data.model.NetroZone
 import com.netroretic.app.data.model.QuickPreset
 import com.netroretic.app.data.update.AppReleaseInfo
+import com.netroretic.app.data.weather.DailyForecast
 import com.netroretic.app.ui.NetroUiState
 import com.netroretic.app.ui.theme.DryOrange
 import com.netroretic.app.ui.theme.EmeraldPrimary
@@ -74,6 +78,8 @@ import com.netroretic.app.ui.theme.WateringBlue
 import com.netroretic.app.ui.theme.WateringBlueDeep
 import com.netroretic.app.ui.util.NetroTimeUtils
 import com.netroretic.app.ui.util.ZoneIconMapper
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -89,6 +95,8 @@ fun DashboardScreen(
     onExitDemoMode: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onDismissUpdateBanner: () -> Unit,
+    onOpenAdvisor: () -> Unit,
+    onSyncTodayRain: () -> Unit,
     onRefresh: () -> Unit
 ) {
     val device = uiState.device
@@ -99,6 +107,8 @@ fun DashboardScreen(
         upcomingNonActive.count { it.localDate == nextScheduled.localDate } - 1
     } else 0
     val updateRelease = uiState.updateState.availableRelease
+    val rainPrompt = uiState.todayRainSyncPrompt
+    val advisorPlan = uiState.advisorUi.plan
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -132,13 +142,24 @@ fun DashboardScreen(
         }
 
         item {
-            AnimatedVisibility(visible = device?.isWatering == true || executing != null) {
+            AnimatedVisibility(visible = uiState.isActivelyWatering) {
                 ActiveWateringCard(
                     executing = executing,
                     zoneName = executing?.let { uiState.zoneDisplayName(it.zone) } ?: "Active Zone",
                     nowEpochSeconds = uiState.nowEpochSeconds,
                     isBusy = uiState.isActionInProgress,
                     onStopWatering = onStopWatering
+                )
+            }
+        }
+
+        if (rainPrompt != null) {
+            item {
+                LocalRainSyncCard(
+                    forecast = rainPrompt,
+                    locationName = uiState.settings.weatherLocation.name,
+                    isBusy = uiState.isActionInProgress,
+                    onSyncRain = onSyncTodayRain
                 )
             }
         }
@@ -151,6 +172,16 @@ fun DashboardScreen(
                     onToggleStandby = { onToggleStandby(device.isStandby) },
                     onOpenRainDelay = onOpenRainDelay,
                     onOpenWeatherReport = onOpenWeatherReport
+                )
+            }
+        }
+
+        if (advisorPlan != null || uiState.advisorUi.isLoading) {
+            item {
+                SmartAdvisorHomeCard(
+                    plan = advisorPlan,
+                    isLoading = uiState.advisorUi.isLoading,
+                    onClick = onOpenAdvisor
                 )
             }
         }
@@ -660,7 +691,7 @@ private fun PresetCard(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "${preset.durationMinutes}m / zone",
+                        text = if (preset.hasPerZoneDurations) "Custom times" else "${preset.durationMinutes}m / zone",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -681,7 +712,7 @@ private fun PresetCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Zones ${preset.zoneIds.joinToString(", ")} · ${preset.zoneIds.size * preset.durationMinutes}m total",
+                text = "Zones ${preset.zoneIds.joinToString(", ")} · ${preset.totalMinutes}m total",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -934,6 +965,141 @@ private fun ZonesQuickGrid(
                 }
                 if (pair.size == 1) {
                     Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalRainSyncCard(
+    forecast: DailyForecast,
+    locationName: String,
+    isBusy: Boolean,
+    onSyncRain: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = HydroSecondary.copy(alpha = 0.14f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudUpload,
+                contentDescription = null,
+                tint = HydroSecondary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${String.format(Locale.US, "%.1f", forecast.rainMm)} mm local rain detected",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$locationName · Report to Netro so schedules adjust",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FilledTonalButton(
+                onClick = onSyncRain,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("Sync Rain", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartAdvisorHomeCard(
+    plan: WateringAdvisorPlan?,
+    isLoading: Boolean,
+    onClick: () -> Unit
+) {
+    ElevatedCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "AI Watering Advisor",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (plan != null) {
+                    val today = plan.forecast.firstOrNull()
+                    val color = heatTierColor(plan.heatTier)
+                    Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.16f)) {
+                        Text(
+                            text = buildString {
+                                append(plan.heatTier.label)
+                                if (today != null) append(" · ${today.tempMaxC.roundToInt()}°C")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = color,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (plan == null && isLoading) {
+                Text(
+                    text = "Analyzing 7-day temperatures & ET₀ evaporation...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (plan != null) {
+                Text(
+                    text = plan.headline,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Best time: ${plan.bestWindowLabel}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "View 7-day plan →",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

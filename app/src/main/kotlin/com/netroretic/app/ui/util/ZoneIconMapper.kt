@@ -14,6 +14,7 @@ import com.netroretic.app.data.model.NetroSchedule
 import com.netroretic.app.data.model.WateringAnalytics
 import com.netroretic.app.data.model.ZoneIconType
 import com.netroretic.app.data.model.ZoneRuntimeStat
+import com.netroretic.app.data.prefs.UserSettings
 import java.time.LocalDate
 
 object ZoneIconMapper {
@@ -33,6 +34,8 @@ object WateringAnalyticsCalculator {
     fun compute(
         schedules: List<NetroSchedule>,
         windowDays: Int,
+        flowRateByZoneLpm: Map<Int, Double> = emptyMap(),
+        waterCostPerKl: Double = 2.90,
         today: LocalDate = LocalDate.now()
     ): WateringAnalytics {
         val cutoff = today.minusDays(windowDays.toLong() - 1L)
@@ -55,15 +58,21 @@ object WateringAnalyticsCalculator {
                         scheduledMins += mins
                     }
                 }
+                val totalMins = manualMins + scheduledMins
+                val lpm = flowRateByZoneLpm[zone] ?: UserSettings.DEFAULT_ZONE_FLOW_LPM
                 ZoneRuntimeStat(
                     zoneIth = zone,
-                    totalMinutes = manualMins + scheduledMins,
+                    totalMinutes = totalMins,
                     runCount = runs.size,
                     manualMinutes = manualMins,
-                    scheduledMinutes = scheduledMins
+                    scheduledMinutes = scheduledMins,
+                    estimatedLitres = totalMins * lpm
                 )
             }
             .sortedByDescending { it.totalMinutes }
+
+        val totalLitres = perZone.sumOf { it.estimatedLitres }
+        val estimatedCost = (totalLitres / 1000.0) * waterCostPerKl
 
         return WateringAnalytics(
             windowDays = windowDays,
@@ -71,6 +80,8 @@ object WateringAnalyticsCalculator {
             totalRuns = perZone.sumOf { it.runCount },
             manualMinutes = perZone.sumOf { it.manualMinutes },
             scheduledMinutes = perZone.sumOf { it.scheduledMinutes },
+            totalLitres = totalLitres,
+            estimatedCost = estimatedCost,
             perZone = perZone
         )
     }
